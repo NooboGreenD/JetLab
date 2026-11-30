@@ -169,8 +169,8 @@ ul { list-style: none; }
   position: absolute;
   inset: 0;
   background: url('/img/streaks.svg') center / cover no-repeat;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 26%, rgba(0,0,0,.55) 40%, #000 58%);
-  mask-image: linear-gradient(to bottom, transparent 0%, transparent 26%, rgba(0,0,0,.55) 40%, #000 58%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 34%, rgba(0,0,0,.45) 47%, #000 64%);
+  mask-image: linear-gradient(to bottom, transparent 0%, transparent 34%, rgba(0,0,0,.45) 47%, #000 64%);
   animation: streaks-breathe 9s ease-in-out infinite alternate;
 }
 @keyframes streaks-breathe {
@@ -180,8 +180,8 @@ ul { list-style: none; }
 .hero__scrim {
   position: absolute; inset: 0;
   background:
-    radial-gradient(ellipse 90% 60% at 50% 32%, rgba(5,5,5,.82) 0%, rgba(5,5,5,.45) 45%, transparent 70%),
-    linear-gradient(to bottom, rgba(5,5,5,.75) 0%, transparent 30%, transparent 70%, rgba(5,5,5,.9) 100%);
+    radial-gradient(ellipse 105% 70% at 50% 36%, rgba(5,5,5,.93) 0%, rgba(5,5,5,.86) 32%, rgba(5,5,5,.6) 54%, rgba(5,5,5,.22) 70%, transparent 84%),
+    linear-gradient(to bottom, rgba(5,5,5,.85) 0%, rgba(5,5,5,.55) 20%, rgba(5,5,5,.3) 38%, transparent 55%, transparent 66%, rgba(5,5,5,.92) 100%);
   pointer-events: none;
 }
 .hero__inner {
@@ -197,12 +197,15 @@ ul { list-style: none; }
   font-weight: 700;
   letter-spacing: .14em;
   text-transform: uppercase;
-  color: var(--muted);
-  border: 1px solid #2a2a2d;
+  color: #b9b9be;
+  border: 1px solid #333338;
   border-radius: 999px;
   padding: 8px 18px;
   margin-bottom: 34px;
-  background: rgba(10,10,10,.5);
+  background: rgba(5,5,5,.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  text-shadow: 0 1px 8px rgba(0,0,0,.8);
 }
 .hero__logo {
   display: flex;
@@ -218,7 +221,7 @@ ul { list-style: none; }
   letter-spacing: -0.03em;
   line-height: .9;
   color: var(--white);
-  text-shadow: 0 8px 40px rgba(0,0,0,.6);
+  text-shadow: 0 8px 40px rgba(0,0,0,.75), 0 2px 12px rgba(0,0,0,.6);
 }
 .hero__tagline {
   font-size: clamp(17px, 2.4vw, 26px);
@@ -226,6 +229,7 @@ ul { list-style: none; }
   letter-spacing: .06em;
   color: var(--white);
   margin-bottom: 30px;
+  text-shadow: 0 2px 22px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.85);
 }
 .hero__title {
   font-size: clamp(24px, 3.6vw, 44px);
@@ -235,21 +239,37 @@ ul { list-style: none; }
   max-width: 880px;
   margin-bottom: 18px;
   text-wrap: balance;
+  text-shadow: 0 2px 30px rgba(0,0,0,.95), 0 0 12px rgba(0,0,0,.85), 0 1px 3px rgba(0,0,0,.9);
 }
 .hero__subtitle {
   font-size: clamp(15px, 1.6vw, 18px);
-  color: #c9c9cc;
+  color: #dcdcdf;
   max-width: 720px;
   margin-bottom: 34px;
+  text-shadow: 0 1px 18px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.9);
 }
 .hero__cta { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin-bottom: 26px; }
+.hero .btn--ghost {
+  background: rgba(6,6,6,.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-color: #46464c;
+}
+.hero .btn--ghost:hover { background: rgba(6,6,6,.88); border-color: var(--white); }
 .hero__note {
   font-size: 13.5px;
-  font-weight: 600;
-  color: var(--muted);
+  font-weight: 700;
+  color: #d2d2d6;
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  background: rgba(5,5,5,.66);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255,255,255,.1);
+  border-radius: 999px;
+  padding: 9px 18px;
+  text-shadow: 0 1px 10px rgba(0,0,0,.9);
 }
 .hero__note::before {
   content: '';
@@ -868,6 +888,16 @@ ul { list-style: none; }
 }
 
 @media (max-width: 820px) {
+  /* на узких экранах контент выше — стики начинаются ниже, чтобы текст был на чёрном */
+  .hero__streaks {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 48%, rgba(0,0,0,.5) 60%, #000 76%);
+    mask-image: linear-gradient(to bottom, transparent 0%, transparent 48%, rgba(0,0,0,.5) 60%, #000 76%);
+  }
+  .hero__scrim {
+    background:
+      radial-gradient(ellipse 130% 66% at 50% 34%, rgba(5,5,5,.94) 0%, rgba(5,5,5,.88) 38%, rgba(5,5,5,.6) 58%, transparent 78%),
+      linear-gradient(to bottom, rgba(5,5,5,.85) 0%, rgba(5,5,5,.5) 24%, transparent 48%, transparent 62%, rgba(5,5,5,.92) 100%);
+  }
   .burger { display: flex; }
   .nav {
     position: fixed;
