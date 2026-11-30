@@ -1,0 +1,19 @@
+{
+  "name": "jetlab-site",
+  "version": "1.0.0",
+  "description": "JetLab — сервисный центр оргтехники и компьютерной техники, Псков",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test": "node scripts/smoke-test.js",
+    "generate:streaks": "node scripts/generate-streaks.js"
+  },
+  "dependencies": {
+    "@fontsource/montserrat": "^5.1.0",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

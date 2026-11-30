@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>JetLab — админ-панель</title>
+  <link rel="icon" type="image/svg+xml" href="/img/favicon.svg" />
+  <link rel="stylesheet" href="/fontsource/400.css">
+  <link rel="stylesheet" href="/fontsource/600.css">
+  <link rel="stylesheet" href="/fontsource/700.css">
+  <link rel="stylesheet" href="/fontsource/800.css">
+  <link rel="stylesheet" href="/fontsource/900.css">
+  <link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+
+  <!-- ===== ЭКРАН ВХОДА ===== -->
+  <div class="login" id="loginScreen">
+    <form class="login__card" id="loginForm">
+      <div class="login__logo">
+        <span class="bars" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+        <span class="login__name">JetLab</span>
+      </div>
+      <h1>Админ-панель</h1>
+      <p class="login__sub">Управление содержимым сайта сервисного центра</p>
+
+      <label class="field">
+        <span>Логин</span>
+        <input type="text" name="username" autocomplete="username" required value="admin">
+      </label>
+      <label class="field">
+        <span>Пароль</span>
+        <input type="password" name="password" autocomplete="current-password" required placeholder="••••••••">
+      </label>
+
+      <p class="login__error" id="loginError" role="alert"></p>
+      <button class="btn btn--primary btn--block" type="submit">Войти</button>
+      <p class="login__hint">Первый вход: <b>admin</b> / <b>jetlab2026</b> — смените пароль в разделе «Доступ»</p>
+      <a class="login__back" href="/">← На сайт</a>
+    </form>
+  </div>
+
+  <!-- ===== ПАНЕЛЬ ===== -->
+  <div class="app" id="app" hidden>
+    <header class="topbar">
+      <div class="topbar__brand">
+        <span class="bars bars--sm" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+        <span class="topbar__name">JetLab</span>
+        <span class="topbar__label">админ-панель</span>
+      </div>
+      <div class="topbar__actions">
+        <a href="/" class="btn btn--ghost btn--sm" target="_blank">Открыть сайт ↗</a>
+        <button class="btn btn--ghost btn--sm" id="logoutBtn" type="button">Выйти</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" id="sidebar"><!-- пункты меню --></aside>
+      <main class="content">
+        <div class="content__head">
+          <h2 id="tabTitle">Общее</h2>
+          <p id="tabSubtitle"></p>
+        </div>
+        <div id="tabBody" class="tab-body"></div>
+      </main>
+    </div>
+
+    <div class="savebar" id="savebar" hidden>
+      <span class="savebar__status" id="saveStatus">Есть несохранённые изменения</span>
+      <div class="savebar__actions">
+        <button class="btn btn--ghost btn--sm" id="revertBtn" type="button">Отменить</button>
+        <button class="btn btn--primary" id="saveBtn" type="button">Сохранить изменения</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="/admin/admin.js"></script>
+</body>
+</html>

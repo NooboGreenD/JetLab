@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JetLab — ремонт принтеров, МФУ, ПК и ноутбуков в Пскове</title>
+  <meta name="description" content="Сервисный центр JetLab в Пскове: ремонт и обслуживание принтеров и МФУ, заправка картриджей, ремонт компьютеров и ноутбуков. Диагностика от 30 минут, гарантия до 12 месяцев." />
+  <meta name="keywords" content="ремонт принтеров Псков, ремонт МФУ, заправка картриджей, ремонт ноутбуков, ремонт компьютеров" />
+  <meta property="og:title" content="JetLab — ремонт оргтехники и компьютеров в Пскове" />
+  <meta property="og:description" content="Принтеры, МФУ, ПК и ноутбуки. Диагностика от 30 минут, гарантия до 12 месяцев." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="/img/favicon.svg" />
+  <link rel="stylesheet" href="/fontsource/400.css">
+  <link rel="stylesheet" href="/fontsource/600.css">
+  <link rel="stylesheet" href="/fontsource/700.css">
+  <link rel="stylesheet" href="/fontsource/800.css">
+  <link rel="stylesheet" href="/fontsource/900.css">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <!-- ============ ШАПКА ============ -->
+  <header class="header" id="header">
+    <div class="container header__inner">
+      <a href="#top" class="logo logo--sm" aria-label="JetLab">
+        <span class="logo__bars" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+        <span class="logo__text" data-bind="settings.siteName">JetLab</span>
+      </a>
+
+      <nav class="nav" id="nav">
+        <a href="#services" class="nav__link">Услуги</a>
+        <a href="#prices" class="nav__link">Цены</a>
+        <a href="#about" class="nav__link">О нас</a>
+        <a href="#reviews" class="nav__link">Отзывы</a>
+        <a href="#faq" class="nav__link">Вопросы</a>
+        <a href="#contacts" class="nav__link">Контакты</a>
+      </nav>
+
+      <div class="header__actions">
+        <a href="tel:" class="header__phone" data-bind-href="tel:settings.phoneHref" data-bind="settings.phone">+7 (8112) 55-45-05</a>
+        <a href="#contacts" class="btn btn--sm btn--primary" data-bind="settings.ctaButton">Оставить заявку</a>
+        <button class="burger" id="burger" aria-label="Меню"><span></span><span></span><span></span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+
+    <!-- ============ ГЕРОЙ (композиция постера) ============ -->
+    <section class="hero">
+      <div class="hero__streaks" aria-hidden="true"></div>
+      <div class="hero__scrim" aria-hidden="true"></div>
+
+      <div class="container hero__inner">
+        <div class="hero__badge" data-bind="hero.badge">Сервисный центр в Пскове</div>
+
+        <div class="hero__logo" aria-label="JetLab">
+          <span class="logo__bars logo__bars--xl" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <span class="hero__logo-text" data-bind="settings.siteName">JetLab</span>
+        </div>
+        <p class="hero__tagline" data-bind="settings.tagline">Ремонт принтеров • Псков</p>
+
+        <h1 class="hero__title" data-bind="hero.title">Ремонт оргтехники и компьютерной техники</h1>
+        <p class="hero__subtitle" data-bind="hero.subtitle">Принтеры, МФУ, ПК и ноутбуки.</p>
+
+        <div class="hero__cta">
+          <a href="#contacts" class="btn btn--primary btn--lg" data-bind="hero.ctaPrimary">Оставить заявку</a>
+          <a href="#services" class="btn btn--ghost btn--lg" data-bind="hero.ctaSecondary">Смотреть услуги</a>
+        </div>
+
+        <div class="hero__note" data-bind="hero.note">Диагностика от 30 минут</div>
+      </div>
+
+      <a href="#advantages" class="hero__scroll" aria-label="Далее"><span></span></a>
+    </section>
+
+    <!-- ============ БЕГУЩАЯ СТРОКА ============ -->
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee__track" id="marqueeTrack"></div>
+    </div>
+
+    <!-- ============ ПРЕИМУЩЕСТВА ============ -->
+    <section class="section" id="advantages">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title">Почему нас выбирают</h2>
+        </div>
+        <div class="advantages" id="advantagesGrid"></div>
+      </div>
+    </section>
+
+    <!-- ============ УСЛУГИ ============ -->
+    <section class="section section--alt" id="services">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title">Услуги</h2>
+          <p class="section__subtitle">Полный цикл ремонта и обслуживания: от заправки картриджа до восстановления данных.</p>
+        </div>
+        <div class="services" id="servicesGrid"></div>
+      </div>
+    </section>
+
+    <!-- ============ ЦЕНЫ ============ -->
+    <section class="section" id="prices">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title">Цены</h2>
+          <p class="section__subtitle">Ориентировочные цены. Точная стоимость — после диагностики, согласуем до начала работ.</p>
+        </div>
+        <div class="prices" id="pricesBlock"></div>
+      </div>
+    </section>
+
+    <!-- ============ ЭТАПЫ ============ -->
+    <section class="section section--alt" id="process">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title">Как мы работаем</h2>
+        </div>
+        <div class="process" id="processGrid"></div>
+      </div>
+    </section>
+
+    <!-- ============ О КОМПАНИИ ============ -->
+    <section class="section" id="about">
+      <div class="container about">
+        <div class="about__text reveal">
+          <div class="section__head section__head--left">
+            <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+            <h2 class="section__title" data-bind="about.title">О сервисном центре JetLab</h2>
+          </div>
+          <div class="about__body" data-bind-html="about.text1"></div>
+          <div class="about__body" data-bind-html="about.text2"></div>
+        </div>
+        <div class="about__side reveal">
+          <div class="stats" id="statsGrid"></div>
+          <div class="about__panel">
+            <div class="about__panel-bars" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></div>
+            <p>Не уверены, что технику можно починить? Опишите проблему — подскажем по телефону и запишем на бесплатную консультацию при ремонте.</p>
+            <a href="#contacts" class="btn btn--primary">Получить консультацию</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ОТЗЫВЫ ============ -->
+    <section class="section section--alt" id="reviews">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title">Отзывы</h2>
+        </div>
+        <div class="reviews" id="reviewsGrid"></div>
+      </div>
+    </section>
+
+    <!-- ============ ВОПРОСЫ ============ -->
+    <section class="section" id="faq">
+      <div class="container container--narrow">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title">Частые вопросы</h2>
+        </div>
+        <div class="faq" id="faqList"></div>
+      </div>
+    </section>
+
+    <!-- ============ КОНТАКТЫ + ФОРМА ============ -->
+    <section class="section section--contacts" id="contacts">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="section__mark" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <h2 class="section__title" data-bind="contacts.title">Контакты</h2>
+          <p class="section__subtitle" data-bind="contacts.text"></p>
+        </div>
+
+        <div class="contacts">
+          <div class="contacts__info reveal">
+            <ul class="contacts__list">
+              <li>
+                <span class="contacts__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
+                <div><strong>Адрес</strong><span data-bind="settings.address"></span></div>
+              </li>
+              <li>
+                <span class="contacts__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></span>
+                <div><strong>Телефон</strong><a data-bind="settings.phone" data-bind-href="tel:settings.phoneHref" href="tel:"></a></div>
+              </li>
+              <li>
+                <span class="contacts__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span>
+                <div><strong>E-mail</strong><a data-bind="settings.email" data-bind-href="mailto:settings.email" href="mailto:"></a></div>
+              </li>
+              <li>
+                <span class="contacts__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span>
+                <div><strong>Режим работы</strong><span data-bind="settings.workHours"></span></div>
+              </li>
+            </ul>
+
+            <div class="contacts__messengers" id="messengers"></div>
+
+            <div class="map" id="mapBlock">
+              <div class="map__placeholder">
+                <span class="map__pin" aria-hidden="true"></span>
+                <span data-bind="settings.address"></span>
+                <a class="btn btn--ghost btn--sm" id="mapLink" href="#" target="_blank" rel="noopener">Открыть в Яндекс Картах</a>
+              </div>
+            </div>
+            <p class="contacts__directions" data-bind="contacts.directions"></p>
+          </div>
+
+          <div class="contacts__form reveal">
+            <form class="form" id="requestForm" novalidate>
+              <h3 class="form__title" data-bind="requestForm.title">Оставить заявку</h3>
+              <p class="form__text" data-bind="requestForm.text"></p>
+
+              <label class="form__field">
+                <span data-bind="requestForm.nameLabel">Ваше имя</span>
+                <input type="text" name="name" autocomplete="name" required maxlength="120" placeholder="Иван">
+              </label>
+              <label class="form__field">
+                <span data-bind="requestForm.phoneLabel">Телефон</span>
+                <input type="tel" name="phone" autocomplete="tel" required maxlength="40" placeholder="+7 (___) ___-__-__">
+              </label>
+              <label class="form__field">
+                <span data-bind="requestForm.serviceLabel">Категория техники</span>
+                <select name="service" id="formService"></select>
+              </label>
+              <label class="form__field">
+                <span data-bind="requestForm.messageLabel">Опишите проблему</span>
+                <textarea name="message" rows="4" maxlength="2000" placeholder="Не включается принтер, мигает красный индикатор…"></textarea>
+              </label>
+
+              <input type="text" name="website" class="form__honeypot" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+              <button type="submit" class="btn btn--primary btn--block" data-bind="requestForm.submitText">Отправить заявку</button>
+              <p class="form__status" id="formStatus" role="status"></p>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- декоративная полоса штрихов перед подвалом -->
+    <div class="strip" aria-hidden="true"></div>
+  </main>
+
+  <!-- ============ ПОДВАЛ ============ -->
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <a href="#top" class="logo logo--sm">
+          <span class="logo__bars" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+          <span class="logo__text" data-bind="settings.siteName">JetLab</span>
+        </a>
+        <p class="footer__tagline" data-bind="settings.tagline"></p>
+      </div>
+      <nav class="footer__nav">
+        <a href="#services">Услуги</a>
+        <a href="#prices">Цены</a>
+        <a href="#about">О нас</a>
+        <a href="#reviews">Отзывы</a>
+        <a href="#faq">Вопросы</a>
+        <a href="#contacts">Контакты</a>
+      </nav>
+      <div class="footer__contacts">
+        <a data-bind="settings.phone" data-bind-href="tel:settings.phoneHref" href="tel:"></a>
+        <span data-bind="settings.workHoursShort"></span>
+      </div>
+    </div>
+    <div class="container footer__bottom">
+      <p data-bind="footer.text"></p>
+      <p class="footer__note" data-bind="footer.note"></p>
+    </div>
+  </footer>
+
+  <script src="/js/main.js"></script>
+</body>
+</html>
