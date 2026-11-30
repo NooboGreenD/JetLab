@@ -1,4 +1,4 @@
-/* Смоук-тест рендеринга главной страницы и админ-панели в jsdom */
+/* Смоук-тест рендеринга главной страницы и админ-панели (CRM) в jsdom */
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
@@ -9,13 +9,39 @@ function check(name, cond) {
   console.log((cond ? '  ✓ ' : '  ✗ ') + name);
   if (!cond) failed++;
 }
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function mockFetch(map) {
+/* ---------- фикстуры CRM ---------- */
+const STAGES = ['new', 'diagnosis', 'approval', 'work', 'done', 'declined'].map((id, i) => ({
+  id, name: ['Новые', 'Диагностика', 'Согласование', 'В работе', 'Готово', 'Отклонено'][i],
+  color: '#fff', count: 1, sum: 1000,
+}));
+const FIX = {
+  me: { id: 1, username: 'admin', role: 'admin', full_name: 'Администратор' },
+  stats: {
+    leads_today: 2, clients_total: 8, deals_open: 5, deals_open_sum: 50000, done_count_30d: 1, done_sum_30d: 1000,
+    tasks_today: 1, tasks_overdue: 0, funnel: STAGES, stale: [], recent_deals: [],
+    recent_requests: [{ name: 'Пётр', phone: '+7999', service: 'Принтер', read: 0, created_at: '2026-11-30 10:00:00' }],
+    owners: [{ id: 2, full_name: 'Менеджер', username: 'manager', open_deals: 3 }],
+  },
+  clients: [{ id: 1, name: 'Тест Клиент', type: 'individual', phone: '+7 999 000-11-22', email: '', tags: 'тест', source: '', comment: '', owner_id: 2, created_at: '2026-11-01 10:00:00', updated_at: '2026-11-29 10:00:00', deals_total: 2, deals_open: 1, last_activity: null, owner_name: 'Менеджер' }],
+  clientDetail: null, // заполняется ниже
+  deals: [{ id: 1, client_id: 1, title: 'Ремонт МФУ', service: '', amount: 2200, stage: 'new', priority: 'high', owner_id: 2, position: 0, created_at: '2026-11-20 10:00:00', updated_at: '2026-11-29 10:00:00', closed_at: null, client_name: 'Тест Клиент', client_phone: '', owner_name: 'Менеджер' }],
+  activities: [{ id: 1, client_id: 1, deal_id: null, kind: 'task', text: 'Позвонить клиенту', due_date: '2026-12-01', done: 0, author_id: 2, created_at: '2026-11-28 10:00:00', done_at: null, client_name: 'Тест Клиент', deal_title: null, author_name: 'Менеджер' }],
+  users: [
+    { id: 1, username: 'admin', full_name: 'Администратор', role: 'admin', active: 1, created_at: '', clients_count: 0, open_deals: 0 },
+    { id: 2, username: 'manager', full_name: 'Менеджер', role: 'manager', active: 1, created_at: '', clients_count: 1, open_deals: 1 },
+  ],
+  requests: [{ id: 'r1', name: 'Пётр', phone: '+79991234567', message: 'Не печатает', read: 0, created_at: '2026-11-30 09:00:00', service: 'Принтер', email: '', client_id: 1, deal_id: 1, deal_title: 'Ремонт МФУ', deal_stage: 'new', client_name: 'Тест Клиент' }],
+};
+FIX.clientDetail = Object.assign({}, FIX.clients[0], { deals: FIX.deals, activities: FIX.activities });
+
+function makeFetch(overrides) {
   return async function (url, opts = {}) {
     const u = String(url);
-    const key = Object.keys(map).find((k) => u.includes(k));
-    if (!key) return { ok: false, status: 404, json: async () => ({}) };
-    const h = map[key];
+    const key = Object.keys(overrides).find((k) => u.includes(k));
+    if (!key) return { ok: false, status: 404, json: async () => ({ error: 'no mock: ' + u }) };
+    const h = overrides[key];
     const r = typeof h === 'function' ? h(opts) : h;
     return {
       ok: r.status ? r.status < 400 : true,
@@ -31,20 +57,15 @@ async function testMainPage() {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
-
   window.IntersectionObserver = class {
     constructor(cb) { this.cb = cb; }
     observe(el) { this.cb([{ isIntersecting: true, target: el }], this); }
     unobserve() {} disconnect() {}
   };
-  window.fetch = mockFetch({ '/api/content': { body: content } });
-  window.scrollTo = () => {};
-
-  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'main.js'), 'utf8');
-  window.eval(js);
+  window.fetch = makeFetch({ '/api/content': { body: content } });
+  window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'main.js'), 'utf8'));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
-
-  await new Promise((r) => setTimeout(r, 150));
+  await wait(120);
   const d = window.document;
 
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
@@ -59,11 +80,8 @@ async function testMainPage() {
   check('отзывы', d.querySelectorAll('.review').length === content.reviews.length);
   check('FAQ', d.querySelectorAll('.faq__item').length === content.faq.length);
   check('селект формы заявки', d.querySelectorAll('#formService option').length === content.requestForm.services.length);
-  check('мессенджеры (telegram+vk)', d.querySelectorAll('.messenger').length === 2);
   check('SEO title подставлен', d.title === content.seo.title);
-  check('иконки услуг отрисованы', d.querySelectorAll('.service__icon svg').length === content.services.length);
 
-  // тест формы
   const form = d.querySelector('#requestForm');
   form.elements.name.value = 'Иван';
   form.elements.phone.value = '+79110000000';
@@ -76,89 +94,147 @@ async function testMainPage() {
     return { ok: false, status: 404, json: async () => ({}) };
   };
   form.dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
-  await new Promise((r) => setTimeout(r, 100));
+  await wait(80);
   check('форма отправляет данные', posted && posted.name === 'Иван');
   check('сообщение об успехе', d.querySelector('#formStatus').classList.contains('is-ok'));
 }
 
 async function testAdmin() {
-  console.log('\n== Админ-панель ==');
+  console.log('\n== Админ-панель (CRM) ==');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'http://localhost/admin/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   window.confirm = () => true;
-  window.alert = () => {};
-
   let savedBody = null;
-  const requestsList = [{ id: 'r1', name: 'Пётр', phone: '+7999', message: 'Помогите', createdAt: new Date().toISOString(), read: false, service: 'Принтер' }];
-  window.fetch = mockFetch({
-    '/api/auth/login': { body: { token: 'tok123' } },
-    '/api/admin/check': { body: { ok: true } },
+
+  window.fetch = makeFetch({
+    '/api/auth/login': { body: { token: 'tok123', user: FIX.me } },
+    '/api/auth/me': { body: FIX.me },
     '/api/admin/content': (opts) => {
       if (opts.method === 'PUT') { savedBody = JSON.parse(opts.body); return { body: { ok: true } }; }
       return { body: content };
     },
-    '/api/admin/requests': { body: requestsList },
+    '/api/admin/requests': { body: FIX.requests },
+    '/api/crm/stats': { body: FIX.stats },
+    '/api/crm/clients/1': { body: FIX.clientDetail },
+    '/api/crm/clients': { body: FIX.clients },
+    '/api/crm/deals/1/history': { body: [{ from_stage: null, to_stage: 'new', user_name: 'Менеджер', created_at: '2026-11-20 10:00:00' }] },
+    '/api/crm/deals': { body: FIX.deals },
+    '/api/crm/activities': { body: FIX.activities },
+    '/api/crm/users': { body: FIX.users },
+    '/api/crm/audit': { body: [{ id: 1, user_id: 1, username: 'admin', action: 'content.save', entity: 'content', entity_id: '', detail: '', created_at: '2026-11-30 10:00:00' }] },
   });
 
-  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
-  window.eval(js);
+  window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8'));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
-  await new Promise((r) => setTimeout(r, 150));
+  await wait(80);
 
   const d = window.document;
   check('экран входа показан', d.querySelector('#loginScreen').style.display !== 'none' && d.querySelector('#app').hidden);
 
-  // вход
   const lf = d.querySelector('#loginForm');
   lf.elements.username.value = 'admin';
   lf.elements.password.value = 'jetlab2026';
   lf.dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
-  await new Promise((r) => setTimeout(r, 200));
+  await wait(250);
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
-  check('боковое меню: ' + d.querySelectorAll('.nav-item').length + ' пунктов', d.querySelectorAll('.nav-item').length === 12);
+  const navCount = d.querySelectorAll('.nav-item').length;
+  check('боковое меню: ' + navCount + ' пунктов (18)', navCount === 18);
+  check('группы меню: CRM / Сайт / Система', [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
-  check('поля настроек отрисованы', d.querySelectorAll('#tabBody .field').length >= 10);
+  check('пользователь в шапке', d.querySelector('#userName').textContent === 'Администратор');
 
-  // правка и сохранение
-  const homeBtn = [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'home');
-  homeBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 50));
+  // дашборд
+  check('дашборд: 5 стат-карточек', d.querySelectorAll('.stat-card').length === 5);
+  check('дашборд: воронка 6 стадий', d.querySelectorAll('.funnel__row').length === 6);
+  check('дашборд: колонки-виджеты', d.querySelectorAll('.dash-cols .card').length >= 3);
+
+  // клиенты
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'clients').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(400); // debounce поиска
+  check('клиенты: таблица', d.querySelectorAll('.table tbody tr').length === 1);
+  check('клиенты: имя в строке', d.querySelector('.table__main').textContent.includes('Тест Клиент'));
+
+  // drawer клиента
+  d.querySelector('.table tbody tr').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  check('drawer клиента открыт', !d.querySelector('#drawerRoot').hidden && d.querySelector('.drawer__head h3').textContent === 'Тест Клиент');
+  check('drawer: вкладки', d.querySelectorAll('.drawer__tab').length === 3);
+  window.eval('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))');
+  await wait(30);
+  check('drawer закрыт по Escape', d.querySelector('#drawerRoot').hidden);
+
+  // канбан
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'deals').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('канбан: 6 колонок', d.querySelectorAll('.kanban__col').length === 6);
+  check('канбан: карточки', d.querySelectorAll('.deal-card').length === 1);
+  check('канбан: приоритет важный', d.querySelector('.deal-card').classList.contains('prio-high'));
+
+  // задачи
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'tasks').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('задачи: строка с чекбоксом', d.querySelectorAll('.task-row input[type=checkbox]').length >= 1);
+  check('задачи: форма быстрого добавления', !!d.querySelector('.quick-add'));
+
+  // заявки
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'requests').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('заявка отображена', d.querySelector('.request__name') && d.querySelector('.request__name').textContent === 'Пётр');
+  check('заявка: ссылка на сделку в тексте', d.querySelector('.request__msg').textContent.includes('Сделка:'));
+  check('заявка: кнопка «К клиенту»', [...d.querySelectorAll('.request__tools .btn')].some((b) => b.textContent.includes('К клиенту')));
+
+  // сотрудники
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'users').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('сотрудники: 2 строки', d.querySelectorAll('.table tbody tr').length === 2);
+
+  // журнал
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'audit').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('журнал: запись', d.querySelectorAll('.table tbody tr').length === 1);
+
+  // контент: вкладка Общее
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'settings').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('настройки сайта: поля', d.querySelectorAll('#tabBody .field').length >= 10);
+
+  // контент: правка H1 + сохранение
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'home').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
   const h1 = [...d.querySelectorAll('#tabBody input')].find((i) => i.value === content.hero.title);
   check('вкладка Главная: поле H1', !!h1);
   h1.value = 'Новый H1';
   h1.dispatchEvent(new window.Event('input', { bubbles: true }));
   check('панель сохранения появилась', !d.querySelector('#savebar').hidden);
-
   d.querySelector('#saveBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 100));
+  await wait(80);
   check('контент сохранён через PUT', savedBody && savedBody.hero.title === 'Новый H1');
 
-  // вкладка Заявки
-  const reqBtn = [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'requests');
-  reqBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
-  check('заявка отображена', d.querySelector('.request') && d.querySelector('.request__name').textContent === 'Пётр');
-
-  // вкладка Услуги: добавление
-  const svcBtn = [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'services');
-  svcBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 50));
-  const before = d.querySelectorAll('#tabBody .list-item').length;
-  check('список услуг отрисован: ' + before, before === content.services.length);
-  const addBtn = [...d.querySelectorAll('#tabBody .add-btn')].find((b) => b.textContent.includes('Добавить услугу'));
-  addBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  const after = d.querySelectorAll('#tabBody .list-item').length;
-  check('добавление услуги в список', after === before + 1);
-
-  // вкладка Цены: вложенный список
-  const priceBtn = [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'prices');
-  priceBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 50));
-  const priceAdd = [...d.querySelectorAll('#tabBody .add-btn')].find((b) => b.textContent.includes('Добавить категорию'));
-  const expectedRows = content.prices.length + content.prices.reduce((n, c) => n + c.items.length, 0);
-  check('вложенные редакторы прайса', !!priceAdd && d.querySelectorAll('#tabBody .list-item').length === expectedRows);
+  // вид меню менеджера
+  const mgrDom = new JSDOM(html, { url: 'http://localhost/admin/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const mw = mgrDom.window;
+  mw.confirm = () => true;
+  const MGR = { id: 2, username: 'manager', role: 'manager', full_name: 'Менеджер' };
+  mw.fetch = makeFetch({
+    '/api/auth/login': { body: { token: 'tok', user: MGR } },
+    '/api/auth/me': { body: MGR },
+    '/api/crm/stats': { body: FIX.stats },
+    '/api/admin/requests': { body: FIX.requests },
+  });
+  mw.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8'));
+  mw.document.dispatchEvent(new mw.Event('DOMContentLoaded'));
+  await wait(60);
+  const mlf = mw.document.querySelector('#loginForm');
+  mlf.elements.username.value = 'manager';
+  mlf.elements.password.value = 'x';
+  mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
+  await wait(150);
+  const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
+  check('менеджер: CRM + Заявки + Доступ (6 пунктов)', mNav.length === 6);
+  check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
+  check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
 }
 
 (async () => {

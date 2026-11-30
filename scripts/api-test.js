@@ -1,0 +1,185 @@
+/**
+ * Интеграционный тест API: поднимает сервер на свободном порту
+ * со временной БД и проверяет авторизацию, роли и полный цикл CRM.
+ */
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+const PORT = process.env.API_TEST_PORT || 3211;
+const BASE = `http://127.0.0.1:${PORT}`;
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jetlab-test-'));
+
+let failed = 0;
+function check(name, cond, extra) {
+  console.log((cond ? '  ✓ ' : '  ✗ ') + name + (cond ? '' : (extra ? `  [${extra}]` : '')));
+  if (!cond) failed++;
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function req(method, url, { token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(BASE + url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  let data = null;
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('json')) data = await res.json().catch(() => null);
+  else data = await res.text();
+  return { status: res.status, data };
+}
+
+async function main() {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { ...process.env, PORT: String(PORT), JETLAB_DATA_DIR: DATA_DIR, JETLAB_ADMIN_PASSWORD: 'admin-test-99' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  child.stdout.on('data', (d) => { log += d; });
+  child.stderr.on('data', (d) => { log += d; });
+
+  // ждём готовности
+  let up = false;
+  for (let i = 0; i < 50; i++) {
+    try { await fetch(BASE + '/api/content'); up = true; break; } catch { await wait(200); }
+  }
+  if (!up) {
+    console.error('Сервер не поднялся:\n' + log);
+    child.kill();
+    process.exit(1);
+  }
+
+  try {
+    console.log('\n== Авторизация и роли ==');
+    let r = await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'admin-test-99' } });
+    check('вход админа', r.status === 200 && r.data.token && r.data.user.role === 'admin');
+    const AT = r.data.token;
+
+    r = await req('POST', '/api/auth/login', { body: { username: 'manager', password: 'manager2026' } });
+    check('вход менеджера (создан при сиде)', r.status === 200 && r.data.user.role === 'manager');
+    const MT = r.data.token;
+
+    r = await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'wrong' } });
+    check('неверный пароль → 401', r.status === 401);
+
+    r = await req('GET', '/api/auth/me', { token: MT });
+    check('me возвращает профиль', r.status === 200 && r.data.username === 'manager');
+
+    r = await req('GET', '/api/crm/stats');
+    check('без токена → 401', r.status === 401);
+
+    r = await req('PUT', '/api/admin/content', { token: MT, body: {} });
+    check('менеджер не редактирует контент → 403', r.status === 403);
+    r = await req('GET', '/api/crm/users', { token: MT });
+    check('менеджер не видит список сотрудников → 403', r.status === 403);
+    r = await req('GET', '/api/crm/audit', { token: MT });
+    check('менеджер не видит журнал → 403', r.status === 403);
+    r = await req('DELETE', '/api/crm/clients/1', { token: MT });
+    check('менеджер не удаляет клиентов → 403', r.status === 403);
+
+    console.log('\n== Демо-данные ==');
+    r = await req('GET', '/api/crm/clients', { token: MT });
+    check('клиенты засеяны', r.status === 200 && r.data.length >= 8, `got ${r.data.length}`);
+    r = await req('GET', '/api/crm/deals', { token: MT });
+    check('сделки засеяны', r.status === 200 && r.data.length >= 10, `got ${r.data.length}`);
+    r = await req('GET', '/api/crm/stats', { token: MT });
+    check('воронка из 6 стадий', r.status === 200 && r.data.funnel.length === 6);
+    check('владельцы для фильтров', Array.isArray(r.data.owners) && r.data.owners.length >= 2);
+    check('клиентов в базе ≥ 8', r.status === 200 && r.data.clients_total >= 8, `got ${r.data.clients_total}`);
+
+    console.log('\n== Полный цикл CRM ==');
+    r = await req('POST', '/api/crm/clients', { token: MT, body: { name: 'Интегро Клиент', phone: '+7 900 111-22-33', source: 'тест' } });
+    check('создание клиента', r.status === 200 && r.data.id);
+    const CID = r.data.id;
+
+    r = await req('POST', '/api/crm/deals', { token: MT, body: { client_id: CID, title: 'Интегро сделка', amount: 5000, stage: 'new' } });
+    check('создание сделки', r.status === 200 && r.data.stage === 'new');
+    const DID = r.data.id;
+
+    r = await req('PATCH', `/api/crm/deals/${DID}`, { token: MT, body: { stage: 'work' } });
+    check('перенос стадии new → work', r.status === 200 && r.data.stage === 'work');
+
+    r = await req('GET', `/api/crm/deals/${DID}/history`, { token: MT });
+    check('история стадий записана (2 события)', r.status === 200 && r.data.length === 2);
+
+    r = await req('POST', '/api/crm/activities', { token: MT, body: { client_id: CID, kind: 'task', text: 'Позвонить', due_date: '2026-12-05' } });
+    check('создание задачи', r.status === 200 && r.data.kind === 'task');
+    const AID = r.data.id;
+    r = await req('PATCH', `/api/crm/activities/${AID}`, { token: MT, body: { done: true } });
+    check('выполнение задачи', r.status === 200 && r.data.done === 1);
+
+    r = await req('GET', '/api/crm/activities?filter=done', { token: MT });
+    check('фильтр выполненных', r.status === 200 && r.data.some((a) => a.id === AID));
+
+    console.log('\n== Заявка → лид ==');
+    const phone = '+7 900 111-22-33'; // уже существующий клиент
+    r = await req('POST', '/api/requests', { body: { name: 'Интегро Клиент', phone, service: 'Принтер', message: 'Не печатает' } });
+    check('заявка принята', r.status === 200 && r.data.ok === true);
+    r = await req('GET', '/api/admin/requests', { token: MT });
+    const leadReq = r.data[0];
+    check('заявка в админке со связью', r.status === 200 && leadReq.client_id && leadReq.deal_id && leadReq.deal_stage === 'new');
+    r = await req('GET', '/api/crm/clients/' + CID, { token: MT });
+    check('клиент не задвоился, сделка-лид добавлена', r.status === 200 && r.data.deals.some((d) => d.request_id));
+
+    r = await req('POST', '/api/requests', { body: { name: '', phone: '' } });
+    check('валидация заявки → 400', r.status === 400);
+
+    console.log('\n== Сотрудники ==');
+    r = await req('POST', '/api/crm/users', { token: AT, body: { username: 'sidorov', password: 'pass12345', role: 'manager', full_name: 'Сидоров' } });
+    check('создание сотрудника', r.status === 200 && r.data.username === 'sidorov');
+    r = await req('POST', '/api/crm/users', { token: AT, body: { username: 'sidorov', password: 'pass12345', role: 'manager' } });
+    check('дубликат логина → 400', r.status === 400);
+    r = await req('POST', '/api/auth/login', { body: { username: 'sidorov', password: 'pass12345' } });
+    check('вход нового сотрудника', r.status === 200);
+    const ST = r.data.token;
+    r = await req('GET', '/api/crm/clients', { token: ST });
+    check('новый сотрудник видит CRM', r.status === 200 && r.data.length > 0);
+
+    r = await req('GET', '/api/crm/users', { token: AT });
+    const sidorov = r.data.find((u) => u.username === 'sidorov');
+    r = await req('PATCH', '/api/crm/users/' + sidorov.id, { token: AT, body: { active: false } });
+    check('отключение сотрудника', r.status === 200 && r.data.active === 0);
+    r = await req('POST', '/api/auth/login', { body: { username: 'sidorov', password: 'pass12345' } });
+    check('отключённый не входит → 401', r.status === 401);
+
+    console.log('\n== Смена пароля ==');
+    r = await req('PUT', '/api/admin/password', { token: AT, body: { currentPassword: 'wrong', newPassword: 'abcdef' } });
+    check('неверный текущий → 400', r.status === 400);
+    r = await req('PUT', '/api/admin/password', { token: AT, body: { currentPassword: 'admin-test-99', newPassword: 'admin-test-99' } });
+    check('смена пароля', r.status === 200);
+    r = await req('GET', '/api/auth/me', { token: AT });
+    check('старая сессия отозвана → 401', r.status === 401);
+    r = await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'admin-test-99' } });
+    check('повторный вход тем же паролем', r.status === 200);
+    const AT2 = r.data.token;
+
+    console.log('\n== Контент, экспорт, аудит ==');
+    r = await req('GET', '/api/content');
+    check('публичный контент', r.status === 200 && r.data.settings.siteName === 'JetLab');
+    r = await req('GET', '/api/admin/content', { token: AT2 });
+    check('контент для админа', r.status === 200 && r.data.hero);
+    r.data.hero.title = 'Тест-заголовок';
+    r = await req('PUT', '/api/admin/content', { token: AT2, body: r.data });
+    check('сохранение контента', r.status === 200);
+    r = await req('GET', '/api/content');
+    check('контент обновился публично', r.data.hero.title === 'Тест-заголовок');
+    r = await req('GET', '/api/crm/clients/export.csv', { token: AT2 });
+    check('CSV-экспорт клиентов', r.status === 200 && String(r.data).includes('Интегро Клиент'));
+    r = await req('GET', '/api/crm/audit', { token: AT2 });
+    check('журнал пишется', r.status === 200 && r.data.some((a) => a.action === 'content.save'));
+
+    r = await req('GET', '/api/crm/clients/99999', { token: AT2 });
+    check('несуществующий клиент → 404', r.status === 404);
+    r = await req('GET', '/api/nope');
+    check('неизвестный API → 404', r.status === 404);
+  } finally {
+    child.kill('SIGTERM');
+    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nВсе проверки пройдены ✓');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
