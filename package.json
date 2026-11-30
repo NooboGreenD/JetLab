@@ -6,11 +6,12 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node scripts/smoke-test.js",
+    "test": "node scripts/smoke-test.js && node scripts/api-test.js",
     "generate:streaks": "node scripts/generate-streaks.js"
   },
   "dependencies": {
     "@fontsource/montserrat": "^5.1.0",
+    "better-sqlite3": "^13.2.0",
     "express": "^4.21.2"
   },
   "devDependencies": {
