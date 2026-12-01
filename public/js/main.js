@@ -181,11 +181,18 @@
     el.innerHTML = links.map((l) => `<a class="messenger ${l.cls}" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('');
   }
 
-  function renderMap(contacts) {
+  function renderMap(contacts, settings) {
     const block = $('#mapBlock');
     if (!block) return;
+    // кнопка всегда открывает ТЕКУЩИЙ адрес из настроек (Яндекс.Карты, поиск)
+    const address = ((settings && settings.address) || (contacts && contacts.address) || '').trim();
     const link = $('#mapLink');
-    if (contacts.mapUrl && link) link.href = contacts.mapUrl;
+    if (link) {
+      const fallback = (contacts && contacts.mapUrl || '').trim();
+      link.href = address
+        ? 'https://yandex.ru/maps/?text=' + encodeURIComponent(address)
+        : (fallback || 'https://yandex.ru/maps/');
+    }
     if (contacts.mapEmbedUrl) {
       block.innerHTML = `<iframe src="${esc(contacts.mapEmbedUrl)}" loading="lazy" title="Карта" allowfullscreen></iframe>`;
     }
@@ -290,7 +297,7 @@
       renderReviews(content.reviews);
       renderFaq(content.faq);
       renderMessengers(content.settings || {});
-      renderMap(content.contacts || {});
+      renderMap(content.contacts || {}, content.settings || {});
       renderFormSelect(content.requestForm?.services);
     }
     observeReveals();

@@ -731,3 +731,65 @@ a { color: inherit; text-decoration: none; }
   .dash-cols { grid-template-columns: 1fr; }
   .funnel__row { grid-template-columns: 110px 1fr 54px 84px; gap: 8px; }
 }
+
+/* ---------- CRM UX: кликабельные элементы, подсказки, инлайн-формы ---------- */
+.stat-card.is-clickable { cursor: pointer; transition: transform .15s, border-color .15s; }
+.stat-card.is-clickable:hover { transform: translateY(-3px); border-color: #3a3a41; }
+.funnel__row.is-clickable { cursor: pointer; border-radius: 8px; padding: 4px 6px; margin: -4px -6px; transition: background .15s; }
+.funnel__row.is-clickable:hover { background: rgba(255,255,255,.045); }
+.funnel__winrate {
+  margin-top: 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  border-top: 1px dashed #26262a;
+  padding-top: 12px;
+}
+.toolbar__hint {
+  font-size: 12.5px;
+  color: #6f6f76;
+  font-weight: 600;
+  align-self: center;
+  margin-left: auto;
+}
+.link-btn {
+  background: none;
+  border: 0;
+  color: var(--yellow);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 6px 0 0;
+  cursor: pointer;
+  text-align: left;
+}
+.link-btn:hover { text-decoration: underline; }
+.inline-client {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 12px;
+  background: #0b0b0c;
+  border: 1px dashed #2e2e34;
+  border-radius: 10px;
+}
+.inline-client input {
+  flex: 1;
+  min-width: 130px;
+  background: #101012;
+  border: 1.5px solid #26262b;
+  border-radius: 8px;
+  padding: 9px 12px;
+  color: var(--white);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.inline-client input:focus { border-color: var(--yellow); }
+.drawer__head-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.table__link { color: var(--yellow); font-weight: 700; }
+.table__link:hover { text-decoration: underline; }
+.th-sort { cursor: pointer; user-select: none; }
+.th-sort:hover { color: var(--white); }
+.th-sort.is-sorted { color: var(--yellow); }
+.th-sort.is-sorted::after { content: ' ▾'; font-size: 10px; }

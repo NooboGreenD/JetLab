@@ -82,6 +82,11 @@ async function testMainPage() {
   check('селект формы заявки', d.querySelectorAll('#formService option').length === content.requestForm.services.length);
   check('SEO title подставлен', d.title === content.seo.title);
 
+  const mapLink = d.querySelector('#mapLink');
+  check('карта: ссылка строится из текущего адреса',
+    !!mapLink && mapLink.getAttribute('href').startsWith('https://yandex.ru/maps/?text=')
+    && mapLink.getAttribute('href').includes(encodeURIComponent(content.settings.address)));
+
   const form = d.querySelector('#requestForm');
   form.elements.name.value = 'Иван';
   form.elements.phone.value = '+79110000000';
@@ -148,19 +153,25 @@ async function testAdmin() {
   // дашборд
   check('дашборд: 5 стат-карточек', d.querySelectorAll('.stat-card').length === 5);
   check('дашборд: воронка 6 стадий', d.querySelectorAll('.funnel__row').length === 6);
-  check('дашборд: колонки-виджеты', d.querySelectorAll('.dash-cols .card').length >= 3);
+  check('дашборд: KPI-карточки кликабельны (5)', d.querySelectorAll('.stat-card.is-clickable').length === 5);
+  check('дашборд: воронка кликабельна (6)', d.querySelectorAll('.funnel__row.is-clickable').length === 6);
+  check('дашборд: колонки-виджеты (5+)', d.querySelectorAll('.dash-cols .card').length >= 5);
+  check('дашборд: конверсия закрытых', !!d.querySelector('.funnel__winrate'));
 
   // клиенты
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'clients').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(400); // debounce поиска
   check('клиенты: таблица', d.querySelectorAll('.table tbody tr').length === 1);
   check('клиенты: имя в строке', d.querySelector('.table__main').textContent.includes('Тест Клиент'));
+  check('клиенты: сортируемые заголовки (2)', d.querySelectorAll('.th-sort').length === 2);
+  check('клиенты: tel-ссылка в таблице', !!d.querySelector('.table__link'));
 
   // drawer клиента
   d.querySelector('.table tbody tr').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(120);
   check('drawer клиента открыт', !d.querySelector('#drawerRoot').hidden && d.querySelector('.drawer__head h3').textContent === 'Тест Клиент');
   check('drawer: вкладки', d.querySelectorAll('.drawer__tab').length === 3);
+  check('drawer: кнопка «Позвонить»', [...d.querySelectorAll('.drawer__head-actions .btn')].some((b) => b.textContent === 'Позвонить'));
   window.eval('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))');
   await wait(30);
   check('drawer закрыт по Escape', d.querySelector('#drawerRoot').hidden);
@@ -171,6 +182,19 @@ async function testAdmin() {
   check('канбан: 6 колонок', d.querySelectorAll('.kanban__col').length === 6);
   check('канбан: карточки', d.querySelectorAll('.deal-card').length === 1);
   check('канбан: приоритет важный', d.querySelector('.deal-card').classList.contains('prio-high'));
+  check('канбан: подсказка о перетаскивании', d.querySelector('.toolbar__hint') !== null);
+
+  // модалка сделки: инлайн-создание клиента и записи по сделке
+  d.querySelector('.deal-card').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  check('модалка сделки открыта', !!d.querySelector('.modal'));
+  check('модалка: инлайн «создать нового клиента»',
+    [...d.querySelectorAll('.modal .link-btn')].some((b) => b.textContent.includes('создать нового клиента')));
+  check('модалка: блок «Записи и задачи по сделке»',
+    [...d.querySelectorAll('.modal .card__title')].some((t) => t.textContent.includes('Записи и задачи')));
+  d.querySelector('.modal .modal__head .icon-btn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('модалка закрыта', d.querySelector('#modalRoot').hidden);
 
   // задачи
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'tasks').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -189,6 +213,8 @@ async function testAdmin() {
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'users').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);
   check('сотрудники: 2 строки', d.querySelectorAll('.table tbody tr').length === 2);
+  check('сотрудники: поле пароля — input[type=password]', !!d.querySelector('#tabBody input[type="password"]'));
+  check('сотрудники: кнопка создания', [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Создать сотрудника')));
 
   // журнал
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'audit').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
