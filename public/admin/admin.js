@@ -128,7 +128,7 @@
         { k: 'phone', l: 'Телефон (отображение)', t: 'text' },
         { k: 'phoneHref', l: 'Телефон для ссылки', t: 'text', hint: 'Только цифры, например +78112554505' },
         { k: 'email', l: 'E-mail', t: 'text' },
-        { k: 'address', l: 'Адрес мастерской', t: 'text' },
+        { k: 'address', l: 'Адрес мастерской', t: 'text', hint: 'Кнопка «Открыть в Яндекс Картах» всегда использует этот адрес' },
         { k: 'workHours', l: 'Режим работы', t: 'text' },
         { k: 'workHoursShort', l: 'Режим работы (подвал)', t: 'text' },
         { k: 'ctaButton', l: 'Кнопка в шапке', t: 'text' },
@@ -237,7 +237,6 @@
         { k: 'title', l: 'Заголовок раздела', t: 'text' },
         { k: 'text', l: 'Описание', t: 'textarea' },
         { k: 'directions', l: 'Как найти', t: 'text' },
-        { k: 'mapUrl', l: 'Ссылка на карту', t: 'text' },
         { k: 'mapEmbedUrl', l: 'Карта (iframe-код, src)', t: 'text', hint: 'Пусто — заглушка со ссылкой' },
       ]},
       { type: 'object', key: 'requestForm', title: 'Форма заявки', fields: [
@@ -479,21 +478,25 @@
 
     const cards = document.createElement('div');
     cards.className = 'stat-cards';
-    const card = (label, value, sub, accent) => {
+    const card = (label, value, sub, accent, go) => {
       const el = document.createElement('div');
-      el.className = 'stat-card';
+      el.className = 'stat-card' + (go ? ' is-clickable' : '');
       if (accent) el.style.setProperty('--accent', accent);
       el.innerHTML = `<div class="stat-card__value"></div><div class="stat-card__label"></div><div class="stat-card__sub"></div>`;
       el.querySelector('.stat-card__value').textContent = value;
       el.querySelector('.stat-card__label').textContent = label;
       el.querySelector('.stat-card__sub').textContent = sub || '';
+      if (go) {
+        el.title = 'Открыть раздел';
+        el.addEventListener('click', () => { if (go.stage) dealsBoard.stage = go.stage; renderTab(go.tab); });
+      }
       return el;
     };
-    cards.appendChild(card('Обращения сегодня', stats.leads_today, 'заявки с сайта', 'var(--blue)'));
-    cards.appendChild(card('Клиентов в базе', stats.clients_total, 'в CRM', 'var(--white)'));
-    cards.appendChild(card('Сделок в работе', stats.deals_open, (stats.deals_open_sum || 0).toLocaleString('ru-RU') + ' ₽', 'var(--yellow)'));
-    cards.appendChild(card('Закрыто за 30 дней', stats.done_count_30d, (stats.done_sum_30d || 0).toLocaleString('ru-RU') + ' ₽', 'var(--ok)'));
-    cards.appendChild(card('Задачи на сегодня', stats.tasks_today, stats.tasks_overdue ? `просрочено: ${stats.tasks_overdue}` : 'просроченных нет', stats.tasks_overdue ? 'var(--red)' : 'var(--white)'));
+    cards.appendChild(card('Обращения сегодня', stats.leads_today, 'заявки с сайта', 'var(--blue)', { tab: 'requests' }));
+    cards.appendChild(card('Клиентов в базе', stats.clients_total, 'в CRM', 'var(--white)', { tab: 'clients' }));
+    cards.appendChild(card('Сделок в работе', stats.deals_open, (stats.deals_open_sum || 0).toLocaleString('ru-RU') + ' ₽', 'var(--yellow)', { tab: 'deals' }));
+    cards.appendChild(card('Закрыто за 30 дней', stats.done_count_30d, (stats.done_sum_30d || 0).toLocaleString('ru-RU') + ' ₽', 'var(--ok)', { tab: 'deals', stage: 'done' }));
+    cards.appendChild(card('Задачи на сегодня', stats.tasks_today, stats.tasks_overdue ? `просрочено: ${stats.tasks_overdue}` : 'просроченных нет', stats.tasks_overdue ? 'var(--red)' : 'var(--white)', { tab: 'tasks' }));
     body.appendChild(cards);
 
     // воронка
@@ -505,7 +508,8 @@
     const max = Math.max(1, ...stats.funnel.map((f) => f.count));
     stats.funnel.forEach((f) => {
       const row = document.createElement('div');
-      row.className = 'funnel__row';
+      row.className = 'funnel__row is-clickable';
+      row.title = 'Показать стадию «' + f.name + '» в канбане';
       row.innerHTML = `
         <span class="funnel__name"><i style="background:${f.color}"></i><b></b></span>
         <span class="funnel__bar"><span class="funnel__fill" style="width:0;background:${f.color}"></span></span>
@@ -514,10 +518,18 @@
       row.querySelector('b').textContent = f.name;
       row.querySelector('.funnel__count').textContent = f.count + ' сдел.';
       row.querySelector('.funnel__sum').textContent = (f.sum || 0).toLocaleString('ru-RU') + ' ₽';
+      row.addEventListener('click', () => { dealsBoard.stage = f.id; renderTab('deals'); });
       funnel.appendChild(row);
       requestAnimationFrame(() => { row.querySelector('.funnel__fill').style.width = Math.round((f.count / max) * 100) + '%'; });
     });
     funnelCard.appendChild(funnel);
+    const doneN = (stats.funnel.find((x) => x.id === 'done') || {}).count || 0;
+    const decN = (stats.funnel.find((x) => x.id === 'declined') || {}).count || 0;
+    const winRate = doneN + decN > 0 ? Math.round((doneN / (doneN + decN)) * 100) + '%' : '—';
+    const wr = document.createElement('p');
+    wr.className = 'funnel__winrate';
+    wr.textContent = `Конверсия закрытых сделок: ${winRate}  ·  готово ${doneN}  ·  отклонено ${decN}`;
+    funnelCard.appendChild(wr);
     body.appendChild(funnelCard);
 
     // колонки: задачи, без движения, заявки, нагрузка
@@ -583,6 +595,27 @@
     });
     cols.appendChild(ownCard);
 
+    // последние сделки
+    const recCard = document.createElement('div');
+    recCard.className = 'card';
+    recCard.innerHTML = '<div class="card__title">Последние сделки</div>';
+    if (!stats.recent_deals.length) recCard.appendChild(Object.assign(document.createElement('p'), { className: 'empty-note', textContent: 'Сделок пока нет.' }));
+    stats.recent_deals.forEach((d) => {
+      const st = STAGES.find((s) => s.id === d.stage);
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'mini-row';
+      row.innerHTML = '<span class="mini-row__title"></span><span class="mini-row__meta"></span>';
+      row.querySelector('.mini-row__title').textContent = d.title;
+      const meta = document.createElement('span');
+      meta.innerHTML = `<i class="stage-dot" style="background:${st ? st.color : '#888'}"></i> `;
+      meta.appendChild(document.createTextNode(`${d.client_name} · ${(d.amount || 0).toLocaleString('ru-RU')} ₽ · ${fmtDate(d.updated_at)}`));
+      row.querySelector('.mini-row__meta').appendChild(meta);
+      row.addEventListener('click', () => openDealModal(d));
+      recCard.appendChild(row);
+    });
+    cols.appendChild(recCard);
+
     body.appendChild(cols);
   }
 
@@ -621,6 +654,74 @@
     tableWrap.className = 'table-wrap';
     body.appendChild(tableWrap);
 
+    let lastRows = [];
+    let sort = { key: 'updated', dir: -1 };
+
+    const applySort = (rows) => {
+      const { key, dir } = sort;
+      rows.sort((a, b) => (key === 'name'
+        ? a.name.localeCompare(b.name, 'ru')
+        : String(a.updated_at || '').localeCompare(String(b.updated_at || ''))) * dir);
+    };
+
+    const drawTable = (rows) => {
+      tableWrap.innerHTML = '';
+      if (!rows.length) {
+        const p = document.createElement('p');
+        p.className = 'empty-note';
+        p.textContent = (search.value || ownerSel.value) ? 'Клиенты не найдены по запросу.' : 'Клиентов пока нет — создайте первого.';
+        const btn = document.createElement('button');
+        btn.className = 'btn btn--primary btn--sm';
+        btn.style.marginTop = '10px';
+        btn.textContent = '+ Добавить клиента';
+        btn.addEventListener('click', () => openClientModal(null, () => renderTab('clients')));
+        tableWrap.appendChild(p);
+        tableWrap.appendChild(btn);
+        return;
+      }
+      const table = document.createElement('table');
+      table.className = 'table';
+      table.innerHTML = `<thead><tr>
+        <th class="th-sort" data-sort="name">Клиент</th>
+        <th>Телефон</th><th>Теги</th><th>Ответственный</th><th>Сделки</th>
+        <th class="th-sort" data-sort="updated">Обновлён</th></tr></thead>`;
+      const tbody = document.createElement('tbody');
+      rows.forEach((c) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td class="table__main"></td><td class="table__mono"></td><td class="table__tags"></td><td></td><td></td><td class="table__muted"></td>`;
+        tr.querySelector('.table__main').textContent = c.name + (c.type === 'company' ? '  · ООО/ИП' : '');
+        const phoneTd = tr.querySelector('.table__mono');
+        if (c.phone) {
+          const a = document.createElement('a');
+          a.className = 'table__link';
+          a.href = 'tel:' + String(c.phone).replace(/[^\d+]/g, '');
+          a.textContent = c.phone;
+          a.title = 'Позвонить клиенту';
+          a.addEventListener('click', (e) => e.stopPropagation());
+          phoneTd.appendChild(a);
+        } else {
+          phoneTd.textContent = '—';
+        }
+        tr.querySelector('.table__tags').textContent = c.tags || '—';
+        tr.children[3].textContent = c.owner_name || '—';
+        tr.children[4].textContent = c.deals_open ? `${c.deals_open} / ${c.deals_total}` : String(c.deals_total);
+        tr.querySelector('.table__muted').textContent = fmtDate(c.updated_at);
+        tr.addEventListener('click', () => openClientDrawer(c.id));
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      table.querySelectorAll('.th-sort').forEach((th) => {
+        if (sort.key === th.dataset.sort) th.classList.add('is-sorted');
+        th.addEventListener('click', () => {
+          const k = th.dataset.sort;
+          if (sort.key === k) sort.dir *= -1;
+          else sort = { key: k, dir: k === 'name' ? 1 : -1 };
+          drawTable(lastRows.slice());
+        });
+      });
+      tableWrap.appendChild(table);
+    };
+
     const load = debounce(async () => {
       let rows;
       try {
@@ -632,29 +733,9 @@
         tableWrap.innerHTML = '<p class="empty-note">Ошибка загрузки.</p>';
         return;
       }
-      tableWrap.innerHTML = '';
-      if (!rows.length) {
-        tableWrap.innerHTML = '<p class="empty-note">Клиенты не найдены.</p>';
-        return;
-      }
-      const table = document.createElement('table');
-      table.className = 'table';
-      table.innerHTML = `<thead><tr><th>Клиент</th><th>Телефон</th><th>Теги</th><th>Ответственный</th><th>Сделки</th><th>Обновлён</th></tr></thead>`;
-      const tbody = document.createElement('tbody');
-      rows.forEach((c) => {
-        const tr = document.createElement('tr');
-        tr.innerHTML = `<td class="table__main"></td><td class="table__mono"></td><td class="table__tags"></td><td></td><td></td><td class="table__muted"></td>`;
-        tr.querySelector('.table__main').textContent = c.name + (c.type === 'company' ? '  · ООО/ИП' : '');
-        tr.querySelector('.table__mono').textContent = c.phone || '—';
-        tr.querySelector('.table__tags').textContent = c.tags || '—';
-        tr.children[3].textContent = c.owner_name || '—';
-        tr.children[4].textContent = c.deals_open ? `${c.deals_open} / ${c.deals_total}` : String(c.deals_total);
-        tr.querySelector('.table__muted').textContent = fmtDate(c.updated_at);
-        tr.addEventListener('click', () => openClientDrawer(c.id));
-        tbody.appendChild(tr);
-      });
-      table.appendChild(tbody);
-      tableWrap.appendChild(table);
+      lastRows = rows;
+      applySort(rows);
+      drawTable(rows);
     }, 250);
 
     search.addEventListener('input', load);
@@ -691,11 +772,28 @@
       const sub = document.createElement('p');
       sub.textContent = `${data.type === 'company' ? 'Юрлицо' : 'Физлицо'} · создан ${fmtDate(data.created_at)}`;
       titleBox.appendChild(h); titleBox.appendChild(sub);
+      const headActions = document.createElement('div');
+      headActions.className = 'drawer__head-actions';
+      if (data.phone) {
+        const call = document.createElement('a');
+        call.className = 'btn btn--ghost btn--sm';
+        call.href = 'tel:' + String(data.phone).replace(/[^\d+]/g, '');
+        call.textContent = 'Позвонить';
+        headActions.appendChild(call);
+      }
+      if (data.email) {
+        const mail = document.createElement('a');
+        mail.className = 'btn btn--ghost btn--sm';
+        mail.href = 'mailto:' + data.email;
+        mail.textContent = 'Написать';
+        headActions.appendChild(mail);
+      }
       const closeBtn = document.createElement('button');
       closeBtn.className = 'icon-btn';
       closeBtn.textContent = '✕';
       closeBtn.addEventListener('click', close);
-      head.appendChild(titleBox); head.appendChild(closeBtn);
+      headActions.appendChild(closeBtn);
+      head.appendChild(titleBox); head.appendChild(headActions);
       panel.appendChild(head);
 
       const tabs = document.createElement('div');
@@ -942,7 +1040,8 @@
         const wrap = document.createElement('label');
         wrap.className = 'field';
         wrap.innerHTML = `<span>${esc(label)}</span>`;
-        const inp = document.createElement(type || 'input');
+        const inp = document.createElement(type === 'textarea' ? 'textarea' : 'input');
+        if (type && type !== 'textarea' && type !== 'input') inp.type = type;
         if (prefill && prefill[key]) inp.value = prefill[key];
         wrap.appendChild(inp);
         grid.appendChild(wrap);
@@ -984,7 +1083,7 @@
   /* ======================================================================
      CRM: СДЕЛКИ (канбан)
      ====================================================================== */
-  let dealsBoard = { q: '', owner: '' };
+  let dealsBoard = { q: '', owner: '', stage: '' };
 
   async function renderDeals(body) {
     body.innerHTML = '';
@@ -1005,11 +1104,23 @@
       ownerSel.appendChild(opt);
     });
     ownerSel.value = dealsBoard.owner;
+    const hint = document.createElement('span');
+    hint.className = 'toolbar__hint';
+    hint.textContent = 'Перетащите карточку в другую колонку — стадия изменится';
     const addBtn = document.createElement('button');
     addBtn.className = 'btn btn--primary btn--sm';
     addBtn.textContent = '+ Сделка';
     addBtn.addEventListener('click', () => openDealModal(null, 'new'));
-    toolbar.appendChild(search); toolbar.appendChild(ownerSel); toolbar.appendChild(addBtn);
+    toolbar.appendChild(search); toolbar.appendChild(ownerSel); toolbar.appendChild(hint); toolbar.appendChild(addBtn);
+    if (dealsBoard.stage) {
+      const stName = (STAGES.find((s) => s.id === dealsBoard.stage) || {}).name || '';
+      const clearBtn = document.createElement('button');
+      clearBtn.className = 'btn btn--ghost btn--sm';
+      clearBtn.textContent = 'Стадия: ' + stName + '  ✕';
+      clearBtn.title = 'Показать все стадии';
+      clearBtn.addEventListener('click', () => { dealsBoard.stage = ''; renderTab('deals'); });
+      toolbar.insertBefore(clearBtn, addBtn);
+    }
     body.appendChild(toolbar);
 
     const board = document.createElement('div');
@@ -1034,10 +1145,18 @@
       if (q) deals = deals.filter((d) => d.title.toLowerCase().includes(q) || (d.client_name || '').toLowerCase().includes(q));
 
       board.innerHTML = '';
-      STAGES.forEach((stage) => {
+      if (!deals.length) {
+        board.appendChild(Object.assign(document.createElement('p'), {
+          className: 'empty-note',
+          textContent: 'Пока нет сделок — нажмите «+ Сделка» или отправьте заявку с сайта.',
+        }));
+      }
+      const stageList = dealsBoard.stage ? STAGES.filter((s) => s.id === dealsBoard.stage) : STAGES;
+      stageList.forEach((stage) => {
         const col = document.createElement('div');
         col.className = 'kanban__col';
         col.dataset.stage = stage.id;
+        col.style.borderTop = '3px solid ' + stage.color;
         const items = deals.filter((d) => d.stage === stage.id);
         const sum = items.reduce((n, d) => n + (d.amount || 0), 0);
 
@@ -1149,7 +1268,53 @@
         clientSel.appendChild(o);
       });
       clientSel.value = d.client_id || '';
-      mkField('Клиент', clientSel);
+      const clientWrap = document.createElement('label');
+      clientWrap.className = 'field';
+      clientWrap.innerHTML = '<span>Клиент</span>';
+      clientWrap.appendChild(clientSel);
+      const newClientLink = document.createElement('button');
+      newClientLink.type = 'button';
+      newClientLink.className = 'link-btn';
+      newClientLink.textContent = '+ создать нового клиента';
+      const miniWrap = document.createElement('div');
+      miniWrap.className = 'inline-client';
+      miniWrap.hidden = true;
+      const ncName = document.createElement('input');
+      ncName.type = 'text';
+      ncName.placeholder = 'Имя *';
+      const ncPhone = document.createElement('input');
+      ncPhone.type = 'tel';
+      ncPhone.placeholder = 'Телефон';
+      const ncBtn = document.createElement('button');
+      ncBtn.type = 'button';
+      ncBtn.className = 'btn btn--primary btn--sm';
+      ncBtn.textContent = 'Создать и выбрать';
+      miniWrap.appendChild(ncName); miniWrap.appendChild(ncPhone); miniWrap.appendChild(ncBtn);
+      clientWrap.appendChild(newClientLink);
+      clientWrap.appendChild(miniWrap);
+      grid.appendChild(clientWrap);
+      newClientLink.addEventListener('click', () => {
+        miniWrap.hidden = !miniWrap.hidden;
+        if (!miniWrap.hidden) ncName.focus();
+      });
+      ncBtn.addEventListener('click', async () => {
+        if (ncName.value.trim().length < 2) return toast('Укажите имя клиента', true);
+        try {
+          const created = await api('/api/crm/clients', {
+            method: 'POST',
+            body: { name: ncName.value.trim(), phone: ncPhone.value.trim(), source: 'сделка' },
+          });
+          state.clientsCache.push(created);
+          const o = document.createElement('option');
+          o.value = created.id;
+          o.textContent = created.name;
+          clientSel.appendChild(o);
+          clientSel.value = created.id;
+          miniWrap.hidden = true;
+          ncName.value = ''; ncPhone.value = '';
+          toast('Клиент создан и выбран');
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
 
       const ownerSel = document.createElement('select');
       state.owners.forEach((o) => {
@@ -1251,6 +1416,68 @@
           }
         } catch { /* ignore */ }
       }
+      // записи и задачи по сделке
+      if (!isNew) {
+        const actsCard = document.createElement('div');
+        actsCard.className = 'card';
+        actsCard.style.marginTop = '16px';
+        actsCard.innerHTML = '<div class="card__title">Записи и задачи по сделке</div>';
+        const actsList = document.createElement('div');
+        const actForm = document.createElement('div');
+        actForm.className = 'quick-add';
+        const kindSel = document.createElement('select');
+        Object.entries(KIND_LABELS).forEach(([k, v]) => {
+          const o = document.createElement('option');
+          o.value = k; o.textContent = v;
+          kindSel.appendChild(o);
+        });
+        const actText = document.createElement('input');
+        actText.type = 'text';
+        actText.placeholder = 'Что сделано / что нужно сделать?';
+        const actDate = document.createElement('input');
+        actDate.type = 'date';
+        actDate.hidden = true;
+        kindSel.addEventListener('change', () => { actDate.hidden = kindSel.value !== 'task'; });
+        const actBtn = document.createElement('button');
+        actBtn.className = 'btn btn--primary btn--sm';
+        actBtn.textContent = 'Добавить';
+        actBtn.addEventListener('click', async () => {
+          try {
+            await api('/api/crm/activities', {
+              method: 'POST',
+              body: {
+                client_id: deal.client_id, deal_id: deal.id, kind: kindSel.value,
+                text: actText.value, due_date: kindSel.value === 'task' ? (actDate.value || null) : null,
+              },
+            });
+            toast('Запись добавлена');
+            actText.value = '';
+            drawActs();
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        actForm.appendChild(kindSel); actForm.appendChild(actText); actForm.appendChild(actDate); actForm.appendChild(actBtn);
+        actsCard.appendChild(actForm);
+        actsCard.appendChild(actsList);
+
+        async function drawActs() {
+          actsList.innerHTML = '<p class="empty-note">Загрузка…</p>';
+          try {
+            const all = await api('/api/crm/activities?client_id=' + deal.client_id);
+            const list = all.filter((a) => a.deal_id === deal.id);
+            actsList.innerHTML = '';
+            if (!list.length) {
+              actsList.appendChild(Object.assign(document.createElement('p'), { className: 'empty-note', textContent: 'Записей пока нет — добавьте первую.' }));
+              return;
+            }
+            list.forEach((a) => actsList.appendChild(taskRow(a, drawActs, false)));
+          } catch {
+            actsList.innerHTML = '<p class="empty-note">Ошибка загрузки записей.</p>';
+          }
+        }
+        drawActs();
+        body.appendChild(actsCard);
+      }
+
       setTimeout(() => title.focus(), 50);
     });
   }
@@ -1464,7 +1691,8 @@
       const wrap = document.createElement('label');
       wrap.className = 'field';
       wrap.innerHTML = `<span>${esc(label)}</span>`;
-      const inp = document.createElement(type || 'input');
+      const inp = document.createElement('input');
+      if (type) inp.type = type; // 'password', 'text'...
       wrap.appendChild(inp);
       addGrid.appendChild(wrap);
       return inp;
