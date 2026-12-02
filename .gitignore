@@ -5,3 +5,7 @@ data/*.tmp
 data/*.db
 data/*.db-wal
 data/*.db-shm
+/.htaccess
+/public/.htaccess
+tmp/
+/public_html

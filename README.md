@@ -61,6 +61,7 @@ scripts/
 docs/
   CRM.md                — анализ современных CRM и описание нашей модели
   DEPLOY.md             — план бесплатного развёртывания (Render и др.)
+  DEPLOY-BEGET.md       — пошаговое размещение на хостинге Beget
 ```
 
 ## Тесты
@@ -76,6 +77,7 @@ npm test
 
 - [`docs/CRM.md`](docs/CRM.md) — как устроены современные CRM и модель JetLab CRM
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — бесплатное временное развёртывание (Render, альтернативы, бэкапы)
+- [`docs/DEPLOY-BEGET.md`](docs/DEPLOY-BEGET.md) — постоянное размещение на Beget: Node.js, Passenger, `scripts/beget-setup.sh`
 
 ## Ключевой API
 
