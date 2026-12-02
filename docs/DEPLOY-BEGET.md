@@ -168,6 +168,9 @@ cd ~/jetlab && touch tmp/restart.txt
 cd ~/jetlab && npm install && touch tmp/restart.txt
 ```
 
+> Подробная пошаговая инструкция по обновлению (бэкап, git и архив,
+> проверка, откат, таблица проблем) — в [`UPDATE-BEGET.md`](UPDATE-BEGET.md).
+
 ## 7. Данные, бэкапы, сохранность
 
 - `data/content.json` — весь контент сайта; `data/jetlab.db` — пользователи,
