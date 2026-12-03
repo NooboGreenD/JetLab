@@ -249,8 +249,19 @@ app.use((req, res) => {
 });
 
 if (require.main === module) {
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`JetLab server: http://0.0.0.0:${PORT}  (админка: /admin)`);
+  });
+  server.on('error', (err) => {
+    if (err && err.code === 'EPERM') {
+      // Виртуальный хостинг (Beget и подобные) запрещает открывать порты
+      // вручную: приложение поднимает Passenger по HTTP-запросу.
+      console.log('Порт открыть нельзя (EPERM) — это нормально на виртуальном хостинге.');
+      console.log('Сайтом управляет Passenger: просто откройте его в браузере.');
+      console.log('Ручной запуск node server.js для проверки не требуется.');
+      process.exit(0);
+    }
+    throw err;
   });
 }
 
