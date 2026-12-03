@@ -57,6 +57,9 @@ PassengerAppType node
 PassengerStartupFile server.js
 PassengerAppEnv production
 # PassengerFriendlyErrorPages on
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json image/svg+xml
+</IfModule>
 EOF
 # Строку PassengerFriendlyErrorPages раскомментируйте ВРЕМЕННО для отладки:
 # подробный отчёт об ошибке прямо в браузере (после отладки убрать обратно).
