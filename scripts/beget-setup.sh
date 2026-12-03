@@ -56,7 +56,10 @@ PassengerAppRoot ${APP_ROOT}
 PassengerAppType node
 PassengerStartupFile server.js
 PassengerAppEnv production
+# PassengerFriendlyErrorPages on
 EOF
+# Строку PassengerFriendlyErrorPages раскомментируйте ВРЕМЕННО для отладки:
+# подробный отчёт об ошибке прямо в браузере (после отладки убрать обратно).
 cp .htaccess public_html/.htaccess
 echo "==> .htaccess создан (корень проекта и public_html)"
 
