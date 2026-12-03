@@ -248,21 +248,24 @@ app.use((req, res) => {
   res.status(404).sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
-if (require.main === module) {
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`JetLab server: http://0.0.0.0:${PORT}  (админка: /admin)`);
-  });
-  server.on('error', (err) => {
-    if (err && err.code === 'EPERM') {
-      // Виртуальный хостинг (Beget и подобные) запрещает открывать порты
-      // вручную: приложение поднимает Passenger по HTTP-запросу.
-      console.log('Порт открыть нельзя (EPERM) — это нормально на виртуальном хостинге.');
-      console.log('Сайтом управляет Passenger: просто откройте его в браузере.');
-      console.log('Ручной запуск node server.js для проверки не требуется.');
-      process.exit(0);
-    }
-    throw err;
-  });
-}
+// Слушаем БЕЗУСЛОВНО. Passenger запускает стартовый файл через require(),
+// поэтому require.main === module под ним равен false — и приложение никогда
+// не вызвало бы listen(): Passenger не дождался бы сигнала готовности,
+// а nginx отдавал бы 504 Gateway Time-out. (При ручном запуске на
+// виртуальном хостинге listen() закономерно вернёт EPERM — см. ниже.)
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`JetLab server: http://0.0.0.0:${PORT}  (админка: /admin)`);
+});
+server.on('error', (err) => {
+  if (err && err.code === 'EPERM') {
+    // Виртуальный хостинг (Beget и подобные) запрещает открывать порты
+    // вручную: приложение поднимает Passenger по HTTP-запросу.
+    console.log('Порт открыть нельзя (EPERM) — это нормально на виртуальном хостинге.');
+    console.log('Сайтом управляет Passenger: просто откройте его в браузере.');
+    console.log('Ручной запуск node server.js для проверки не требуется.');
+    process.exit(0);
+  }
+  throw err;
+});
 
 module.exports = app;
