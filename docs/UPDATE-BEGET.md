@@ -11,7 +11,8 @@
 Поэтому любое обновление — это всегда три шага:
 
 ```
-1. залить новые файлы   →   2. при необходимости npm install   →   3. touch tmp/restart.txt
+1. залить новые файлы →2. при необходимости npm install →3. bash scripts/beget-setup.sh
+   (синхронизация статики в public_html + .htaccess + tmp/restart.txt)
 ```
 
 Чего обновление **не трогает** (лежат на сервере отдельно и не входят
@@ -21,9 +22,7 @@
 |---|---|
 | БД и контент сайта | `data/` (`jetlab.db`, `content.json`) |
 | Зависимости | `node_modules/` (обновляются только через `npm install`) |
-| Конфиг Passenger | `.htaccess` (корень сайта и `public/`) |
-| Симлинк DocumentRoot | `public_html → public` |
-| Маркер перезапуска | `tmp/restart.txt` |
+| Статика для Apache | `public_html/` — **копия**, обновляется `scripts/beget-setup.sh` |
 
 ---
 
@@ -65,7 +64,7 @@ git pull origin main  # скачать новую версию
 # если изменился package.json:
 npm install --no-audit --no-fund
 
-touch tmp/restart.txt # перезапуск Passenger — обязательно!
+bash scripts/beget-setup.sh   # статика → public_html, .htaccess, restart.txt
 ```
 
 Каталог `data/` в git не входит — **данные не пострадают**. Серверные
@@ -130,15 +129,16 @@ npm install --no-audit --no-fund
 npm rebuild better-sqlite3
 ```
 
-### 2.4. Перезапуск
+### 2.4. Перезапуск и синхронизация статики
 
 ```bash
 cd ~/jetlab
-touch tmp/restart.txt
+bash scripts/beget-setup.sh
 ```
 
-Без этого шага сайт продолжит работать на **старом** коде — Passenger
-перечитывает его только по изменению mtime файла.
+Скрипт скопирует статику в `public_html`, обновит `.htaccess` и
+`tmp/restart.txt`. Без этого шага сайт продолжит работать на **старом**
+коде — Passenger перечитывает его только по изменению mtime файла.
 
 ---
 
@@ -165,7 +165,7 @@ touch tmp/restart.txt
 | Сайт показывает **старую** версию | Забыли `touch tmp/restart.txt`. Выполните и обновите страницу через Ctrl+F5. |
 | **500** после обновления | `cd ~/jetlab && node server.js` в docker-окружении — посмотреть ошибку руками. Частые причины: не выполнен `npm install`, в архив попали лишние файлы. |
 | `Cannot find module '...'` | `npm install --no-audit --no-fund` (и `npm rebuild better-sqlite3` при необходимости). |
-| Страница пустая/404, но раньше работало | Проверьте симлинк: `ls -la public_html` → должен быть `public_html -> public`. Если удалён: `ln -sfn public public_html && touch tmp/restart.txt`. |
+| Страница пустая/404, но раньше работало | Статика не синхронизирована: `cp -a public/. public_html/` (или `bash scripts/beget-setup.sh`) + `touch tmp/restart.txt`. |
 | Пропал доступ к админке / данные не те | Восстановите бэкап с шага 0, затем `touch tmp/restart.txt`. |
 | Сломались пути Passenger | `bash scripts/beget-setup.sh` — пересоздаёт `.htaccess`, симлинк и маркер (идемпотентен, данные не трогает). |
 | Старые файлы от прежней версии мешают | Залейте архив заново и удалите в корне всё, кроме: `data/`, `tmp/`, `.htaccess`, `public_html`, `node_modules/`. |
@@ -185,7 +185,8 @@ touch tmp/restart.txt
 ```
 [ ] 1. Бэкап:  tar -czf ~/jetlab-data-backup-$(date +%Y%m%d).tar.gz data/
 [ ] 2. Код:    git pull  ИЛИ  загрузка архива + распаковка в корень (с перезаписью)
-[ ] 3. Зависимости (если менялся package.json): npm install
-[ ] 4. Рестарт: touch tmp/restart.txt
+[ ] 3. Настройка одной командой: bash scripts/beget-setup.sh
+       (синхронизация статики в public_html + .htaccess + restart.txt + права)
+[ ] 4. Зависимости (если менялся package.json): npm install
 [ ] 5. Проверка: главная → /admin (вход) → CRM и контент на месте → Ctrl+F5
 ```

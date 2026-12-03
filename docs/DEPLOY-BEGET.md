@@ -15,24 +15,30 @@
   PM2/системные сервисы здесь не нужны и не работают.
 - **Единственный «контроллер»** — файл-маркер `tmp/restart.txt` в каталоге
   приложения: после `touch` Passenger поднимает свежий код.
-- **Apache отдаёт DocumentRoot напрямую.** Поэтому в `public_html` должен
-  попадать только каталог `public/` (через символьную ссылку), иначе по прямым
-  ссылкам станут доступны `server.js`, `package.json` и файл базы `data/*.db`.
+- **Apache отдаёт DocumentRoot напрямую.** Поэтому `public_html` — это
+  **настоящая папка с копией статики** проекта (команда `cp -a public/. public_html/`,
+  её автоматически делает `scripts/beget-setup.sh`). Симлинки наружу не
+  используются — так надёжнее, и по прямым ссылкам недоступны `server.js`,
+  `package.json` и файл базы `data/*.db`.
 - **Файлы хранятся постоянно** (в отличие от бесплатного Render): контент и
   SQLite-БД переживают перезапуски и обновления — пока вы сами не удалите файлы.
 
 Итоговая структура (каталог сайта создаётся в панели Beget → «Сайты»):
 
 ```
-~/jetlab/                  ← папка сайта = корень проекта JetLab
+~/mysite/                  ← папка сайта = корень проекта JetLab
 ├── server.js, package.json, db.js, crm-api.js, …
-├── public/                ← статика (админка, css, js, картинки)
+├── public/                ← статика проекта (исходник для синхронизации)
+├── public_html/           ← НАСТОЯЩАЯ папка панели: копия статики, её отдаёт Apache
 ├── data/                  ← content.json + БД jetlab.db (не в вебе)
 ├── node_modules/
 ├── tmp/restart.txt        ← маркер перезапуска Passenger
-├── .htaccess              ← директивы Passenger
-└── public_html -> public  ← DocumentRoot (симлинк!)
+└── .htaccess              ← директивы Passenger
 ```
+
+Все файлы должны принадлежать **вашему пользователю** (загружайте/распаковывайте
+через SSH, а не только файловым менеджером — иначе права root, и ни веб-сервер,
+ни вы не сможете их поправить).
 
 ## Требования
 
@@ -137,11 +143,36 @@ bash scripts/beget-setup.sh
 Скрипт сам:
 
 1. проверяет Node (нужен 18/20/22);
-2. создаёт `.htaccess` с директивами Passenger (в корне сайта и в `public/`);
-3. заменяет стандартный `public_html` символьной ссылкой `public_html → public`;
-4. создаёт `tmp/restart.txt`;
-5. выставляет права и ставит зависимости (`npm install`);
-6. проверяет, что `better-sqlite3` загружается.
+2. делает `public_html` **настоящей папкой** (убирает симлинк, если был);
+3. синхронизирует статику `public/` → `public_html/`;
+4. создаёт `.htaccess` с директивами Passenger (в корне проекта и в `public_html/`);
+5. создаёт `tmp/restart.txt`;
+6. выставляет читаемые права и права на запись для `data/`;
+7. ставит зависимости (`npm install`) и проверяет `better-sqlite3`.
+
+## 4.1. Миграция: сайт уже был развёрнут «старым» способом (симлинк)
+
+Признаки: `ls -la` показывает `public_html -> ...`, ошибка **403 Forbidden**
+или «Web application could not be started».
+
+```bash
+cd ~/mysite                       # папка сайта
+rm -rf public_html && mkdir public_html
+cp -a public/. public_html/       # статика → настоящая папка
+bash scripts/beget-setup.sh       # .htaccess, права, синхронизация, restart
+```
+
+**Если старые файлы принадлежат root** (`ls -l` показывает `root root`, а
+`chmod` даёт «Operation not permitted») — прав их не изменить. Удалите их и
+распакуйте проект заново **под своим пользователем через SSH**:
+
+```bash
+cd ~/mysite
+rm -rf public_html public tmp .htaccess node_modules data \
+       admin css img js docs scripts *.js *.json *.svg README.md 2>/dev/null || true
+tar -xzf ~/jetlab.tar.gz          # распаковка от вашего имени → файлы ваши
+bash scripts/beget-setup.sh
+```
 
 ## 5. Проверка
 
@@ -155,18 +186,15 @@ bash scripts/beget-setup.sh
 
 ## 6. Обновления
 
-После замены любых файлов (загрузка архива, `git pull`) — обязательный
-перезапуск:
+После замены любых файлов (загрузка архива, `git pull`) — одна команда:
 
 ```bash
-cd ~/jetlab && touch tmp/restart.txt
+cd ~/jetlab && bash scripts/beget-setup.sh
 ```
 
-Если менялись зависимости (`package.json`):
-
-```bash
-cd ~/jetlab && npm install && touch tmp/restart.txt
-```
+Она синхронизирует статику в `public_html`, обновит `.htaccess` и
+`touch tmp/restart.txt`. Если менялись зависимости (`package.json`) —
+сначала `npm install --no-audit --no-fund`, затем снова скрипт.
 
 > Подробная пошаговая инструкция по обновлению (бэкап, git и архив,
 > проверка, откат, таблица проблем) — в [`UPDATE-BEGET.md`](UPDATE-BEGET.md).
@@ -198,7 +226,7 @@ cd ~/jetlab && node server.js
 | Симптом | Причина и решение |
 |---|---|
 | `500` на всех страницах | Ошибка в `.htaccess`: проверьте абсолютные пути `PassengerNodejs` (`which node`) и `PassengerAppRoot` (`pwd`). Если в логе «Invalid command 'PassengerAppEnv'» — удалите эту строку. |
-| Сайт отдаёт пустую страницу/404, но API жив | Не создан симлинк `public_html → public`: `ln -sfn public public_html`, затем `touch tmp/restart.txt`. |
+| Сайт отдаёт пустую страницу/404, но API жив | `public_html` не обновлён/не та структура: `mkdir -p public_html && cp -a public/. public_html/`, затем `bash scripts/beget-setup.sh`. |
 | Старая версия кода | Забыли `touch tmp/restart.txt`. |
 | `Cannot find module 'better-sqlite3'` или ошибка gyp | `npm install` не дошёл или Node не 18/20/22: проверьте `node -v`, выполните `npm install` заново в docker-окружении. |
 | Приложение не стартует, в логе про права | `chmod 755 ~ ~/.local ~/.local/bin` (изоляция сайтов) или откройте общий доступ к `~/.local` в панели. |
@@ -207,9 +235,9 @@ cd ~/jetlab && node server.js
 
 ## 10. Безопасность
 
-- `public_html` — только симлинк на `public/`: исходники, `data/` и
-  `node_modules/` по прямым ссылкам недоступны (проверяется запросом
-  `https://домен/server.js` → 404).
+- `public_html` — обычная папка с **копией** статики (не симлинк наружу):
+  исходники, `data/` и `node_modules/` по прямым ссылкам недоступны
+  (проверяется запросом `https://домен/server.js` → 404).
 - Смените пароли `admin` и `manager` сразу после первого входа.
 - SSL: в панели Beget → «SSL» → выпустить бесплатный Let's Encrypt для домена.
 - Права на запись нужны только каталогам `data/` и `tmp/`.
