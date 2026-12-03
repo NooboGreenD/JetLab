@@ -347,10 +347,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 /* ================= константы ================= */
 const STAGES = [
-  { id: 'new', name: 'Новые', color: '#1e64ff' },
+  { id: 'new', name: 'Новые', color: '#22d3ee' },
   { id: 'diagnosis', name: 'Диагностика', color: '#ffe800' },
   { id: 'approval', name: 'Согласование', color: '#ff9a00' },
-  { id: 'work', name: 'В работе', color: '#e4002b' },
+  { id: 'work', name: 'В работе', color: '#d946ef' },
   { id: 'done', name: 'Готово', color: '#3ddc84' },
   { id: 'declined', name: 'Отклонено', color: '#8a8a92' },
 ];

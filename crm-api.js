@@ -266,6 +266,10 @@ router.post('/activities', ah(async (req, res) => {
 router.patch('/activities/:id', ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM activities WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Активность не найдена' });
+  // Правила как на удаление: свой автор или администратор (админ редактирует все).
+  if (!isAdmin(req) && row.author_id !== req.user.id) {
+    return res.status(403).json({ error: 'Редактирование чужих записей — только для администратора' });
+  }
   const b = req.body || {};
   let done = row.done;
   if (typeof b.done === 'boolean') done = b.done ? 1 : 0;

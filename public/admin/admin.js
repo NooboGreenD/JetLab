@@ -19,10 +19,10 @@
   };
 
   const STAGES = [
-    { id: 'new', name: 'Новые', color: '#1e64ff' },
+    { id: 'new', name: 'Новые', color: '#22d3ee' },
     { id: 'diagnosis', name: 'Диагностика', color: '#ffe800' },
     { id: 'approval', name: 'Согласование', color: '#ff9a00' },
-    { id: 'work', name: 'В работе', color: '#e4002b' },
+    { id: 'work', name: 'В работе', color: '#d946ef' },
     { id: 'done', name: 'Готово', color: '#3ddc84' },
     { id: 'declined', name: 'Отклонено', color: '#8a8a92' },
   ];
@@ -30,6 +30,9 @@
   const PRIORITY_LABELS = { low: 'низкий', normal: 'обычный', high: 'важный' };
 
   const isAdmin = () => state.user && state.user.role === 'admin';
+  // Скрыт ли раздел «Сайт» (редактирование контента) — переключатель в сайдбаре,
+  // хранится в этом браузере и не мешает работе CRM.
+  const siteHidden = () => { try { return localStorage.getItem('jetlab_hideSite') === '1'; } catch { return false; } };
 
   /* ================= API ================= */
   async function api(path, opts = {}) {
@@ -262,8 +265,8 @@
     { id: 'deals', title: 'Сделки', special: 'deals' },
     { id: 'tasks', title: 'Задачи', special: 'tasks' },
     { id: 'requests', title: 'Заявки', special: 'requests' },
-    { group: 'Сайт', adminOnly: true },
-    ...CONTENT_TABS.map((t) => ({ ...t, adminOnly: true })),
+    { group: 'Сайт', adminOnly: true, siteSection: true },
+    ...CONTENT_TABS.map((t) => ({ ...t, adminOnly: true, siteSection: true })),
     { group: 'Система' },
     { id: 'users', title: 'Сотрудники', special: 'users', adminOnly: true },
     { id: 'audit', title: 'Журнал', special: 'audit', adminOnly: true },
@@ -981,14 +984,73 @@
   }
 
   /* ---------- строка активности/задачи ---------- */
+  // Права: администратор редактирует и удаляет ВСЕ записи; менеджер — только свои
+  // (то же правило, что на сервере в CRM API).
+  function canManageActivity(a) {
+    return isAdmin() || (state.user && a.author_id === state.user.id);
+  }
+
+  function openActivityEdit(a, reload) {
+    openModal('Редактировать запись', (body, close) => {
+      const wrap = document.createElement('label');
+      wrap.className = 'field';
+      wrap.innerHTML = '<span>Текст</span>';
+      const ta = document.createElement('textarea');
+      ta.rows = 4;
+      ta.value = a.text;
+      wrap.appendChild(ta);
+      body.appendChild(wrap);
+
+      let dueInp = null;
+      if (a.kind === 'task') {
+        const dw = document.createElement('label');
+        dw.className = 'field';
+        dw.innerHTML = '<span>Срок</span>';
+        dueInp = document.createElement('input');
+        dueInp.type = 'date';
+        dueInp.value = a.due_date || '';
+        dw.appendChild(dueInp);
+        body.appendChild(dw);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'modal__foot';
+      const save = document.createElement('button');
+      save.className = 'btn btn--primary';
+      save.textContent = 'Сохранить';
+      save.addEventListener('click', async () => {
+        const text = ta.value.trim();
+        if (text.length < 2) { toast('Текст слишком короткий', true); return; }
+        const patch = { text };
+        if (dueInp) patch.due_date = dueInp.value || null;
+        try {
+          await api('/api/crm/activities/' + a.id, { method: 'PATCH', body: patch });
+          toast('Запись обновлена');
+          close();
+          reload();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      const cancel = document.createElement('button');
+      cancel.className = 'btn btn--ghost';
+      cancel.textContent = 'Отмена';
+      cancel.addEventListener('click', close);
+      foot.appendChild(save); foot.appendChild(cancel);
+      body.appendChild(foot);
+      setTimeout(() => ta.focus(), 50);
+    });
+  }
+
   function taskRow(a, reload, withClient) {
     const row = document.createElement('div');
     row.className = 'task-row' + (a.done ? ' is-done' : '') + (a.kind === 'task' && !a.done && a.due_date && a.due_date < new Date().toISOString().slice(0, 10) ? ' is-overdue' : '');
+    const canManage = canManageActivity(a);
 
     if (a.kind === 'task') {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = !!a.done;
+      cb.disabled = !canManage;
+      if (!canManage) cb.title = 'Запись другого сотрудника — отмечать может только администратор';
       cb.addEventListener('change', async () => {
         try { await api('/api/crm/activities/' + a.id, { method: 'PATCH', body: { done: cb.checked } }); reload(); }
         catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
@@ -1018,10 +1080,19 @@
     main.appendChild(text); main.appendChild(meta);
     row.appendChild(main);
 
+    const edit = document.createElement('button');
+    edit.className = 'icon-btn icon-btn--edit';
+    edit.textContent = '✎';
+    edit.title = canManage ? 'Редактировать' : 'Редактирование чужих записей — только для администратора';
+    edit.disabled = !canManage;
+    edit.addEventListener('click', () => openActivityEdit(a, reload));
+    row.appendChild(edit);
+
     const del = document.createElement('button');
     del.className = 'icon-btn icon-btn--del';
     del.textContent = '✕';
-    del.title = 'Удалить';
+    del.title = canManage ? 'Удалить' : 'Удаление чужих записей — только для администратора';
+    del.disabled = !canManage;
     del.addEventListener('click', async () => {
       if (!confirm('Удалить запись?')) return;
       try { await api('/api/crm/activities/' + a.id, { method: 'DELETE' }); reload(); }
@@ -1938,7 +2009,7 @@
      ====================================================================== */
   function renderTab(tabId) {
     const item = MENU.find((m) => m.id === tabId && !m.group);
-    if (!item) tabId = 'dashboard';
+    if (!item || (item.siteSection && siteHidden())) tabId = 'dashboard';
     activeTab = tabId;
     const tab = MENU.find((m) => m.id === tabId);
     $('#tabTitle').textContent = tab.title;
@@ -1994,6 +2065,7 @@
     const sb = $('#sidebar');
     sb.innerHTML = '';
     MENU.forEach((m) => {
+      if (m.siteSection && siteHidden()) return; // раздел «Сайт» скрыт переключателем
       if (m.group) {
         if (m.adminOnly && !isAdmin()) return;
         const g = document.createElement('div');
@@ -2019,6 +2091,23 @@
       b.addEventListener('click', () => renderTab(m.id));
       sb.appendChild(b);
     });
+
+    // Переключатель видимости раздела «Сайт» (только админ; хранится в браузере)
+    if (isAdmin()) {
+      const tog = document.createElement('button');
+      tog.type = 'button';
+      tog.className = 'sidebar__toggle';
+      tog.textContent = siteHidden() ? 'Показать раздел «Сайт»' : 'Скрыть раздел «Сайт»';
+      tog.title = 'Редактирование контента сайта: показать/скрыть в этом браузере';
+      tog.addEventListener('click', () => {
+        try { localStorage.setItem('jetlab_hideSite', siteHidden() ? '0' : '1'); } catch { /* ignore */ }
+        buildSidebar();
+        const cur = MENU.find((m) => m.id === activeTab);
+        if (cur && cur.siteSection && siteHidden()) renderTab('dashboard');
+        else renderTab(activeTab);
+      });
+      sb.appendChild(tog);
+    }
   }
 
   /* ---------- вход / выход ---------- */
