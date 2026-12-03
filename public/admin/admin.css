@@ -55,7 +55,7 @@ a { color: inherit; text-decoration: none; }
 .btn--ghost { background: transparent; color: var(--text); border-color: #303035; }
 .btn--ghost:hover { border-color: #55555c; background: rgba(255,255,255,.04); }
 .btn--sm { padding: 9px 18px; font-size: 13.5px; }
-.btn--danger { background: transparent; color: #ff5c74; border-color: #4a2028; }
+.btn--danger { background: transparent; color: #f78cf5; border-color: #4a2447; }
 .btn--danger:hover { background: rgba(217,70,239,.12); border-color: var(--red); }
 .btn--block { width: 100%; }
 
@@ -82,7 +82,7 @@ a { color: inherit; text-decoration: none; }
 .login__name { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; }
 .login__card h1 { font-size: 21px; font-weight: 800; margin-bottom: 6px; }
 .login__sub { color: var(--muted); font-size: 14px; margin-bottom: 26px; }
-.login__error { color: #ff5c74; font-size: 14px; font-weight: 600; min-height: 20px; margin-bottom: 8px; }
+.login__error { color: #f78cf5; font-size: 14px; font-weight: 600; min-height: 20px; margin-bottom: 8px; }
 .login__hint {
   margin-top: 18px;
   font-size: 12.5px;
@@ -713,8 +713,8 @@ a { color: inherit; text-decoration: none; }
 .task-row__text { font-size: 14.5px; font-weight: 600; color: var(--white); }
 .task-row__meta { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 .task-row.is-done .task-row__text { text-decoration: line-through; color: #6f6f76; }
-.task-row.is-overdue { border-color: #4a2028; background: #140a0c; }
-.task-row.is-overdue .task-row__meta { color: #ff7a8d; }
+.task-row.is-overdue { border-color: #4a2447; background: #140a14; }
+.task-row.is-overdue .task-row__meta { color: #f08ce8; }
 .task-row .icon-btn { flex-shrink: 0; }
 
 .timeline { position: relative; }
