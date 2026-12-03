@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "JetLab — сервисный центр оргтехники и компьютерной техники, Псков",
   "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",

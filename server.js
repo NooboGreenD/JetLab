@@ -13,6 +13,10 @@ const crmRouter = require('./crm-api');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+// За обратным прокси веб-сервера (Apache/Passenger на Beget, nginx и т.п.)
+// корректный IP клиента приходит в X-Forwarded-For: нужно для лимита
+// попыток входа и журнала аудита. Локально (без прокси) поведение прежнее.
+app.set('trust proxy', 'loopback');
 
 const CONTENT_FILE = path.join(DATA_DIR, 'content.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
