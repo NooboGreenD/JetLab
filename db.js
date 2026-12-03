@@ -1,23 +1,123 @@
 /**
- * JetLab — слой базы данных (SQLite через better-sqlite3).
+ * JetLab — слой базы данных.
+ *
+ * Единое асинхронное API:  await db.prepare(sql).get/all/run(...)
+ *
+ * Два бэкенда за одним API:
+ *  - sqlite (по умолчанию) — файл data/jetlab.db: локальная разработка и тесты;
+ *  - mysql — БД виртуального хостинга Beget: включается файлом
+ *    data/db.config.json  { "driver": "mysql", "user": ..., "password": ...,
+ *    "database": ... } (хост localhost по умолчанию; можно socketPath/port).
+ *
  * Схема: пользователи, сессии, CRM (клиенты, сделки, события, активности),
  * заявки сайта, журнал аудита.
  */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const Database = require('better-sqlite3');
 
 const DATA_DIR = process.env.JETLAB_DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-const DB_FILE = path.join(DATA_DIR, 'jetlab.db');
-const db = new Database(DB_FILE);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+/* ================= конфигурация ================= */
+function loadDbConfig() {
+  let fileCfg = {};
+  try {
+    fileCfg = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'db.config.json'), 'utf8'));
+  } catch { /* нет файла — работаем по умолчанию */ }
+  const envCfg = {};
+  if (process.env.JETLAB_DB_DRIVER) envCfg.driver = process.env.JETLAB_DB_DRIVER;
+  if (process.env.JETLAB_DB_HOST) envCfg.host = process.env.JETLAB_DB_HOST;
+  if (process.env.JETLAB_DB_USER) envCfg.user = process.env.JETLAB_DB_USER;
+  if (process.env.JETLAB_DB_PASSWORD) envCfg.password = process.env.JETLAB_DB_PASSWORD;
+  if (process.env.JETLAB_DB_DATABASE) envCfg.database = process.env.JETLAB_DB_DATABASE;
+  if (process.env.JETLAB_DB_SOCKET) envCfg.socketPath = process.env.JETLAB_DB_SOCKET;
+  return { driver: 'sqlite', host: 'localhost', ...fileCfg, ...envCfg };
+}
+const cfg = loadDbConfig();
+const driver = cfg.driver === 'mysql' ? 'mysql' : 'sqlite';
+
+/* ================= бэкенды ================= */
+function makeSqliteBackend() {
+  const Database = require('better-sqlite3');
+  const dbFile = path.join(DATA_DIR, 'jetlab.db');
+  const conn = new Database(dbFile);
+  conn.pragma('journal_mode = WAL');
+  conn.pragma('foreign_keys = ON');
+  return {
+    kind: 'sqlite',
+    async exec(sql) { conn.exec(sql); },
+    async get(sql, args) { return conn.prepare(sql).get(...args) ?? null; },
+    async all(sql, args) { return conn.prepare(sql).all(...args); },
+    async run(sql, args) {
+      const r = conn.prepare(sql).run(...args);
+      return { changes: r.changes, lastInsertRowid: r.lastInsertRowid };
+    },
+    async close() { conn.close(); },
+  };
+}
+
+function makeMysqlBackend() {
+  const mysql = require('mysql2/promise');
+  const pool = mysql.createPool({
+    host: cfg.host || 'localhost',
+    port: cfg.port || undefined,
+    socketPath: cfg.socketPath || undefined,
+    user: cfg.user,
+    password: cfg.password,
+    database: cfg.database,
+    charset: 'utf8mb4',
+    waitForConnections: true,
+    connectionLimit: 10,
+    // DATETIME/DATE отдаём строками — как это делает SQLite, чтобы
+    // ответы API не меняли формат.
+    dateStrings: true,
+    // SUM() в MySQL — DECIMAL; отдаём числами, как SQLite.
+    decimalNumbers: true,
+  });
+  // Текущая дата/время в DEFAULT CURRENT_TIMESTAMP — по UTC, как datetime('now')
+  // в SQLite: смешивание зон сломало бы фильтры «за сегодня».
+  const inner = pool.pool || pool; // у promise-пула событие уходит во вложенный callback-пул
+  inner.on('connection', (conn) => { conn.query("SET time_zone = '+00:00'", () => {}); });
+  return {
+    kind: 'mysql',
+    async exec(sql) {
+      // DDL — по одному оператору за раз (без multipleStatements)
+      for (const stmt of sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean)) {
+        await pool.query(stmt);
+      }
+    },
+    async get(sql, args) {
+      const [rows] = await pool.query(sql, args);
+      return rows[0] || null;
+    },
+    async all(sql, args) {
+      const [rows] = await pool.query(sql, args);
+      return rows;
+    },
+    async run(sql, args) {
+      const [r] = await pool.query(sql, args);
+      return { changes: r.affectedRows || 0, lastInsertRowid: r.insertId || 0 };
+    },
+    async close() { await pool.end(); },
+  };
+}
+
+const backend = driver === 'mysql' ? makeMysqlBackend() : makeSqliteBackend();
+
+/** Единое API запросов: db.prepare(sql).get/all/run(...) — всегда async. */
+const db = {
+  prepare(sql) {
+    return {
+      get: (...args) => backend.get(sql, args),
+      all: (...args) => backend.all(sql, args),
+      run: (...args) => backend.run(sql, args),
+    };
+  },
+};
 
 /* ================= схема ================= */
-db.exec(`
+const SQLITE_DDL = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE,
@@ -119,7 +219,131 @@ CREATE INDEX IF NOT EXISTS idx_clients_owner ON clients(owner_id);
 CREATE INDEX IF NOT EXISTS idx_activities_client ON activities(client_id);
 CREATE INDEX IF NOT EXISTS idx_activities_due ON activities(due_date, done);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
-`);
+`;
+
+/* MySQL-вариант: TEXT с DEFAULT не поддерживается (до8.0.13) — заменён на
+ * VARCHAR; даты — DATETIME со строковым выводом (dateStrings в драйвере);
+ * \`read\` — резервное слово MySQL, поэтому везде в обратных кавычках
+ * (SQLite обратные кавычки тоже принимает). */
+const MYSQL_DDL = `
+CREATE TABLE IF NOT EXISTS users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(64) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  salt VARCHAR(64) NOT NULL,
+  role VARCHAR(16) NOT NULL DEFAULT 'manager',
+  full_name VARCHAR(255) NOT NULL DEFAULT '',
+  active INT NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_users_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token VARCHAR(128) NOT NULL,
+  user_id INT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (token),
+  KEY idx_sessions_expires (expires_at),
+  CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS clients (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(500) NOT NULL,
+  type VARCHAR(16) NOT NULL DEFAULT 'individual',
+  phone VARCHAR(64) NOT NULL DEFAULT '',
+  email VARCHAR(255) NOT NULL DEFAULT '',
+  tags VARCHAR(512) NOT NULL DEFAULT '',
+  source VARCHAR(128) NOT NULL DEFAULT '',
+  comment VARCHAR(4000) NOT NULL DEFAULT '',
+  owner_id INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_clients_phone (phone),
+  KEY idx_clients_owner (owner_id),
+  CONSTRAINT fk_clients_owner FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS deals (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  client_id INT NOT NULL,
+  title VARCHAR(500) NOT NULL,
+  service VARCHAR(255) NOT NULL DEFAULT '',
+  amount INT NOT NULL DEFAULT 0,
+  stage VARCHAR(16) NOT NULL DEFAULT 'new',
+  priority VARCHAR(16) NOT NULL DEFAULT 'normal',
+  owner_id INT NULL,
+  request_id VARCHAR(64) NULL,
+  position INT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  closed_at DATETIME NULL,
+  KEY idx_deals_stage (stage),
+  KEY idx_deals_client (client_id),
+  KEY idx_deals_owner (owner_id),
+  CONSTRAINT fk_deals_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE,
+  CONSTRAINT fk_deals_owner FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS deal_events (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  deal_id INT NOT NULL,
+  from_stage VARCHAR(16) NULL,
+  to_stage VARCHAR(16) NOT NULL,
+  user_id INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_deal_events_deal (deal_id),
+  CONSTRAINT fk_events_deal FOREIGN KEY (deal_id) REFERENCES deals (id) ON DELETE CASCADE,
+  CONSTRAINT fk_events_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS activities (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  client_id INT NOT NULL,
+  deal_id INT NULL,
+  kind VARCHAR(16) NOT NULL DEFAULT 'note',
+  text VARCHAR(4000) NOT NULL,
+  due_date DATE NULL,
+  done INT NOT NULL DEFAULT 0,
+  author_id INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  done_at DATETIME NULL,
+  KEY idx_activities_client (client_id),
+  KEY idx_activities_due (due_date, done),
+  CONSTRAINT fk_act_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE,
+  CONSTRAINT fk_act_deal FOREIGN KEY (deal_id) REFERENCES deals (id) ON DELETE SET NULL,
+  CONSTRAINT fk_act_author FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS requests (
+  id VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  phone VARCHAR(64) NOT NULL DEFAULT '',
+  email VARCHAR(255) NOT NULL DEFAULT '',
+  service VARCHAR(255) NOT NULL DEFAULT '',
+  message VARCHAR(4000) NOT NULL DEFAULT '',
+  \`read\` INT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  client_id INT NULL,
+  deal_id INT NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_req_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE SET NULL,
+  CONSTRAINT fk_req_deal FOREIGN KEY (deal_id) REFERENCES deals (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  action VARCHAR(128) NOT NULL,
+  entity VARCHAR(64) NOT NULL DEFAULT '',
+  entity_id VARCHAR(64) NOT NULL DEFAULT '',
+  detail VARCHAR(2000) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_audit_user (user_id),
+  CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+`;
 
 /* ================= константы ================= */
 const STAGES = [
@@ -147,15 +371,15 @@ function makePassword(password) {
 }
 
 /* ================= миграции старых данных ================= */
-function migrateLegacyAuth() {
-  const count = db.prepare('SELECT COUNT(*) c FROM users').get().c;
+async function migrateLegacyAuth() {
+  const count = (await db.prepare('SELECT COUNT(*) c FROM users').get()).c;
   if (count > 0) return;
   const authFile = path.join(DATA_DIR, 'auth.json');
   const adminPw = process.env.JETLAB_ADMIN_PASSWORD || 'jetlab2026';
   if (fs.existsSync(authFile)) {
     try {
       const legacy = JSON.parse(fs.readFileSync(authFile, 'utf8'));
-      db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
+      await db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
         .run(legacy.username || 'admin', legacy.hash, legacy.salt, 'admin', 'Администратор');
       console.log('[db] учётная запись администратора перенесена из auth.json');
       return;
@@ -164,28 +388,28 @@ function migrateLegacyAuth() {
     }
   }
   const { salt, hash } = makePassword(adminPw);
-  db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
+  await db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
     .run('admin', hash, salt, 'admin', 'Администратор');
-  console.log('[db] создана учётная запись администратора (admin)');
+  console.log(`[db] создана учётная запись администратора (admin) [${driver}]`);
 }
 
-function migrateLegacyRequests() {
-  const count = db.prepare('SELECT COUNT(*) c FROM requests').get().c;
+async function migrateLegacyRequests() {
+  const count = (await db.prepare('SELECT COUNT(*) c FROM requests').get()).c;
   if (count > 0) return;
   const reqFile = path.join(DATA_DIR, 'requests.json');
   if (!fs.existsSync(reqFile)) return;
   try {
     const list = JSON.parse(fs.readFileSync(reqFile, 'utf8'));
-    const ins = db.prepare(`INSERT OR IGNORE INTO requests (id, name, phone, email, service, message, read, created_at)
-      VALUES (@id, @name, @phone, @email, @service, @message, @read, @createdAt)`);
+    const ignore = driver === 'mysql' ? 'INSERT IGNORE' : 'INSERT OR IGNORE';
+    const ins = db.prepare(`${ignore} INTO requests (id, name, phone, email, service, message, \`read\`, created_at)
+      VALUES (?,?,?,?,?,?,?,?)`);
     for (const r of list) {
-      ins.run({
-        id: r.id || crypto.randomUUID(),
-        name: r.name || '', phone: r.phone || '', email: r.email || '',
-        service: r.service || '', message: r.message || '',
-        read: r.read ? 1 : 0,
-        createdAt: (r.createdAt || new Date().toISOString()).replace('T', ' ').slice(0, 19),
-      });
+      await ins.run(
+        r.id || crypto.randomUUID(),
+        r.name || '', r.phone || '', r.email || '',
+        r.service || '', r.message || '', r.read ? 1 : 0,
+        (r.createdAt || new Date().toISOString()).replace('T', ' ').slice(0, 19)
+      );
     }
     console.log(`[db] перенесено заявок из requests.json: ${list.length}`);
   } catch (e) {
@@ -194,22 +418,23 @@ function migrateLegacyRequests() {
 }
 
 /* ================= демо-данные ================= */
-function seedDemo() {
-  const userCount = db.prepare('SELECT COUNT(*) c FROM users').get().c;
+async function seedDemo() {
+  if (process.env.JETLAB_DB_NO_SEED) return; // миграция реальных данных (scripts/sqlite-to-mysql.js)
+  const userCount = (await db.prepare('SELECT COUNT(*) c FROM users').get()).c;
   if (userCount > 1) return; // уже настроено
 
   // второй сотрудник — менеджер
-  const mgrExists = db.prepare('SELECT id FROM users WHERE username = ?').get('manager');
+  const mgrExists = await db.prepare('SELECT id FROM users WHERE username = ?').get('manager');
   if (!mgrExists) {
     const { salt, hash } = makePassword('manager2026');
-    db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
+    await db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
       .run('manager', hash, salt, 'manager', 'Менеджер по работе с клиентами');
   }
-  const admin = db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get();
-  const manager = db.prepare("SELECT id FROM users WHERE username='manager'").get();
+  const admin = await db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get();
+  const manager = await db.prepare("SELECT id FROM users WHERE username='manager'").get();
   const ownerId = manager ? manager.id : admin.id;
 
-  const clientCount = db.prepare('SELECT COUNT(*) c FROM clients').get().c;
+  const clientCount = (await db.prepare('SELECT COUNT(*) c FROM clients').get()).c;
   if (clientCount > 0) return;
 
   const insertClient = db.prepare(`INSERT INTO clients (name, type, phone, email, tags, source, comment, owner_id, created_at, updated_at)
@@ -233,12 +458,14 @@ function seedDemo() {
   const now = Date.now();
   const iso = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString().replace('T', ' ').slice(0, 19);
   const clientIds = [];
-  clients.forEach((c, i) => {
+  for (let i = 0; i < clients.length; i++) {
+    const c = clients[i];
     const created = iso(40 - i * 4);
-    clientIds.push(insertClient.run(
+    const r = await insertClient.run(
       c[0], c[1], c[2], c[3], c[4], c[5], c[6], ownerId, created, created
-    ).lastInsertRowid);
-  });
+    );
+    clientIds.push(r.lastInsertRowid);
+  }
 
   const deals = [
     [0, 'Обслуживание офиса: ТО 5 МФУ', 'Обслуживание офисов', 6000, 'work', 'high', 10],
@@ -253,17 +480,22 @@ function seedDemo() {
     [4, 'Настройка МФУ по сети', 'Установка и настройка', 900, 'declined', 'low', -5],
   ];
   const dealIds = [];
-  deals.forEach((d, i) => {
+  for (let i = 0; i < deals.length; i++) {
+    const d = deals[i];
     const created = iso(Math.max(0, 12 - i));
     const closed = d[4] === 'done' || d[4] === 'declined' ? iso(Math.max(0, 6 - i)) : null;
-    const id = insertDeal.run(
+    const r = await insertDeal.run(
       clientIds[d[0]], d[1], d[2], d[3], d[4], d[5], ownerId, i, created,
       closed || created, closed
-    ).lastInsertRowid;
-    dealIds.push(id);
-    if (d[4] !== 'new') insertEvent.run(id, 'new', d[4], ownerId, created);
-  });
+    );
+    dealIds.push(r.lastInsertRowid);
+    if (d[4] !== 'new') await insertEvent.run(r.lastInsertRowid, 'new', d[4], ownerId, created);
+  }
 
+  function dateStr(offsetDays) {
+    const d = new Date(now + offsetDays * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
   const acts = [
     [0, 0, 'call', 'Созвонились: согласовали график ТО на квартал', null, 1, -2],
     [0, 0, 'task', 'Выставить счёт за ТО за октябрь', dateStr(1), 0, -1],
@@ -278,24 +510,35 @@ function seedDemo() {
     [7, 7, 'task', 'Записать на чистку удобное время', dateStr(-1), 0, -2],
     [7, 7, 'meeting', 'Осмотрели ноутбук: кулер забит пылью', null, 1, -1],
   ];
-  function dateStr(offsetDays) {
-    const d = new Date(now + offsetDays * 86400000);
-    return d.toISOString().slice(0, 10);
-  }
   for (const [ci, di, kind, text, due, done, daysAgo] of acts) {
-    insertAct.run(clientIds[ci], dealIds[di], kind, text, due, done, ownerId, iso(Math.abs(daysAgo)), done ? iso(Math.abs(daysAgo)) : null);
+    await insertAct.run(clientIds[ci], dealIds[di], kind, text, due, done, ownerId, iso(Math.abs(daysAgo)), done ? iso(Math.abs(daysAgo)) : null);
   }
 
   console.log('[db] добавлены демонстрационные данные CRM и пользователь manager/manager2026');
 }
 
 /* ================= инициализация ================= */
-migrateLegacyAuth();
-migrateLegacyRequests();
-seedDemo();
+async function init() {
+  if (driver === 'mysql') {
+    if (!cfg.user || !cfg.database) {
+      throw new Error('[db] driver=mysql требует user и database (data/db.config.json)');
+    }
+    await backend.exec(MYSQL_DDL);
+  } else {
+    await backend.exec(SQLITE_DDL);
+  }
+  await migrateLegacyAuth();
+  await migrateLegacyRequests();
+  await seedDemo();
+  // чистка просроченных сессий
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  console.log(`[db] инициализация завершена (драйвер: ${driver})`);
+}
 
-// чистка просроченных сессий
-db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+const ready = init().catch((e) => {
+  console.error('[db] ошибка инициализации:', e);
+  throw e;
+});
 
 /* ================= хелперы ================= */
 function normalizePhone(p) {
@@ -304,9 +547,9 @@ function normalizePhone(p) {
   return d;
 }
 
-function audit(userId, action, entity, entityId, detail) {
-  db.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail) VALUES (?,?,?,?,?)')
+async function audit(userId, action, entity, entityId, detail) {
+  await db.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail) VALUES (?,?,?,?,?)')
     .run(userId || null, action, entity || '', String(entityId ?? ''), detail || '');
 }
 
-module.exports = { db, STAGES, ACTIVITY_KINDS, hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR };
+module.exports = { ready, db, driver, STAGES, ACTIVITY_KINDS, hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR };

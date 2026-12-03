@@ -15,7 +15,8 @@
   "dependencies": {
     "@fontsource/montserrat": "^5.1.0",
     "better-sqlite3": "11.10.0",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "mysql2": "^3.26.1"
   },
   "devDependencies": {
     "jsdom": "^31.0.1"
