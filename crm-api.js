@@ -18,16 +18,50 @@ const nowIso = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
 function isAdmin(req) { return req.user.role === 'admin'; }
 
-async function clientWithMeta(row) {
-  const deals = await db.prepare(`SELECT COUNT(*) c, SUM(CASE WHEN stage NOT IN ('done','declined') THEN 1 ELSE 0 END) open FROM deals WHERE client_id = ?`).get(row.id);
-  const lastAct = await db.prepare('SELECT kind, created_at FROM activities WHERE client_id = ? ORDER BY created_at DESC LIMIT 1').get(row.id);
-  return { ...row, deals_total: deals.c, deals_open: deals.open || 0, last_activity: lastAct ? lastAct.created_at : null };
+// Массовое обогащение списка клиентов:3 запроса вместо 2–3 запросов НА КАЖДУЮ
+// строку (раньше список из200 клиентов делал ~400 запросов — на MySQL это
+// заметная задержка).
+async function clientsWithMeta(rows) {
+  if (!rows.length) return [];
+  const dealStats = new Map();
+  const statRows = await db.prepare(`SELECT client_id, COUNT(*) c, SUM(CASE WHEN stage NOT IN ('done','declined') THEN 1 ELSE 0 END) open FROM deals GROUP BY client_id`).all();
+  for (const d of statRows) dealStats.set(d.client_id, { c: d.c, open: d.open || 0 });
+  const lastAct = new Map();
+  for (const a of await db.prepare('SELECT client_id, MAX(created_at) la FROM activities GROUP BY client_id').all()) {
+    lastAct.set(a.client_id, a.la);
+  }
+  return rows.map((row) => {
+    const st = dealStats.get(row.id) || { c: 0, open: 0 };
+    return { ...row, deals_total: st.c, deals_open: st.open, last_activity: lastAct.get(row.id) || null };
+  });
 }
 
 async function dealWithNames(row) {
   const client = await db.prepare('SELECT id, name, phone FROM clients WHERE id = ?').get(row.client_id);
   const owner = await db.prepare('SELECT id, full_name, username FROM users WHERE id = ?').get(row.owner_id);
   return { ...row, client_name: client ? client.name : '—', client_phone: client ? client.phone : '', owner_name: owner ? (owner.full_name || owner.username) : null };
+}
+
+// Массовое обогащение списка сделок:2 запроса вместо2 на строку.
+async function dealsWithNames(rows) {
+  if (!rows.length) return [];
+  const clientIds = [...new Set(rows.map((r) => r.client_id).filter((v) => v != null))];
+  const ownerIds = [...new Set(rows.map((r) => r.owner_id).filter((v) => v != null))];
+  const clients = new Map();
+  if (clientIds.length) {
+    const ph = clientIds.map(() => '?').join(',');
+    for (const c of await db.prepare(`SELECT id, name, phone FROM clients WHERE id IN (${ph})`).all(...clientIds)) clients.set(c.id, c);
+  }
+  const owners = new Map();
+  if (ownerIds.length) {
+    const ph = ownerIds.map(() => '?').join(',');
+    for (const u of await db.prepare(`SELECT id, full_name, username FROM users WHERE id IN (${ph})`).all(...ownerIds)) owners.set(u.id, u);
+  }
+  return rows.map((row) => {
+    const client = clients.get(row.client_id);
+    const owner = owners.get(row.owner_id);
+    return { ...row, client_name: client ? client.name : '—', client_phone: client ? client.phone : '', owner_name: owner ? (owner.full_name || owner.username) : null };
+  });
 }
 
 /* ================= клиенты ================= */
@@ -48,8 +82,7 @@ router.get('/clients', ah(async (req, res) => {
   if (where.length) sql += ' WHERE ' + where.join(' AND ');
   sql += ' ORDER BY updated_at DESC LIMIT ?';
   args.push(limit);
-  const rows = await Promise.all((await db.prepare(sql).all(...args)).map(clientWithMeta));
-  res.json(rows);
+  res.json(await clientsWithMeta(await db.prepare(sql).all(...args)));
 }));
 
 router.post('/clients', ah(async (req, res) => {
@@ -94,7 +127,7 @@ router.get('/clients/export.csv', ah(async (req, res) => {
 router.get('/clients/:id', ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM clients WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Клиент не найден' });
-  const deals = await Promise.all((await db.prepare('SELECT * FROM deals WHERE client_id = ? ORDER BY updated_at DESC').all(row.id)).map(dealWithNames));
+  const deals = await dealsWithNames(await db.prepare('SELECT * FROM deals WHERE client_id = ? ORDER BY updated_at DESC').all(row.id));
   const activities = await db.prepare(`
     SELECT a.*, u.full_name AS author_name FROM activities a
     LEFT JOIN users u ON u.id = a.author_id
@@ -143,7 +176,7 @@ router.get('/deals', ah(async (req, res) => {
   if (q) { where.push('(title LIKE ? OR service LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
   if (where.length) sql += ' WHERE ' + where.join(' AND ');
   sql += ' ORDER BY position ASC, id ASC';
-  res.json(await Promise.all((await db.prepare(sql).all(...args)).map(dealWithNames)));
+  res.json(await dealsWithNames(await db.prepare(sql).all(...args)));
 }));
 
 router.post('/deals', ah(async (req, res) => {
@@ -292,29 +325,41 @@ router.delete('/activities/:id', ah(async (req, res) => {
 /* ================= статистика / дашборд ================= */
 router.get('/stats', ah(async (req, res) => {
   const t = today();
-  const leadsToday = (await db.prepare("SELECT COUNT(*) c FROM requests WHERE date(created_at) = ?").get(t)).c;
-  const clientsTotal = (await db.prepare('SELECT COUNT(*) c FROM clients').get()).c;
-  const openDeals = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM deals WHERE stage NOT IN ('done','declined')").get();
-  const doneMonth = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM deals WHERE stage='done' AND date(closed_at) >= ?").get(monthAgo());
-  const tasksToday = (await db.prepare("SELECT COUNT(*) c FROM activities WHERE kind='task' AND done=0 AND due_date = ?").get(t)).c;
-  const tasksOverdue = (await db.prepare("SELECT COUNT(*) c FROM activities WHERE kind='task' AND done=0 AND due_date IS NOT NULL AND due_date < ?").get(t)).c;
-  const funnel = await Promise.all(STAGES.map(async (s) => {
-    const r = await db.prepare('SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM deals WHERE stage = ?').get(s.id);
-    return { ...s, count: r.c, sum: r.s };
-  }));
-  // «залипшие» сделки: нет обновлений 5+ дней, не закрыты
-  const stale = await Promise.all((await db.prepare(`
-    SELECT d.*, c.name AS client_name FROM deals d JOIN clients c ON c.id = d.client_id
-    WHERE d.stage NOT IN ('done','declined') AND d.updated_at < ?
-    ORDER BY d.updated_at ASC LIMIT 10`).all(staleCutoff())).map(dealWithNames));
-  const recentDeals = await Promise.all((await db.prepare(`
-    SELECT d.*, c.name AS client_name FROM deals d JOIN clients c ON c.id = d.client_id
-    ORDER BY d.updated_at DESC LIMIT 8`).all()).map(dealWithNames));
-  const recentRequests = await db.prepare('SELECT * FROM requests ORDER BY created_at DESC LIMIT 5').all();
-  const owners = await db.prepare(`
-    SELECT u.id, u.full_name, u.username,
-      (SELECT COUNT(*) FROM deals d WHERE d.owner_id = u.id AND d.stage NOT IN ('done','declined')) AS open_deals
-    FROM users u WHERE u.active = 1 ORDER BY u.username`).all();
+  // Волна1: сводные счётчики параллельно (один round-trip вместо шести).
+  const [leads, clientsCnt, openDeals, doneMonth, tToday, tOverdue] = await Promise.all([
+    db.prepare("SELECT COUNT(*) c FROM requests WHERE date(created_at) = ?").get(t),
+    db.prepare('SELECT COUNT(*) c FROM clients').get(),
+    db.prepare("SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM deals WHERE stage NOT IN ('done','declined')").get(),
+    db.prepare("SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM deals WHERE stage='done' AND date(closed_at) >= ?").get(monthAgo()),
+    db.prepare("SELECT COUNT(*) c FROM activities WHERE kind='task' AND done=0 AND due_date = ?").get(t),
+    db.prepare("SELECT COUNT(*) c FROM activities WHERE kind='task' AND done=0 AND due_date IS NOT NULL AND due_date < ?").get(t),
+  ]);
+  const leadsToday = leads.c;
+  const clientsTotal = clientsCnt.c;
+  const tasksToday = tToday.c;
+  const tasksOverdue = tOverdue.c;
+  // Волна2: воронка, списки и владельцы параллельно.
+  const [funnel, staleRows, recentRows, recentRequests, owners] = await Promise.all([
+    Promise.all(STAGES.map(async (s) => {
+      const r = await db.prepare('SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM deals WHERE stage = ?').get(s.id);
+      return { ...s, count: r.c, sum: r.s };
+    })),
+    // «залипшие» сделки: нет обновлений 5+ дней, не закрыты
+    db.prepare(`
+      SELECT d.*, c.name AS client_name FROM deals d JOIN clients c ON c.id = d.client_id
+      WHERE d.stage NOT IN ('done','declined') AND d.updated_at < ?
+      ORDER BY d.updated_at ASC LIMIT 10`).all(staleCutoff()),
+    db.prepare(`
+      SELECT d.*, c.name AS client_name FROM deals d JOIN clients c ON c.id = d.client_id
+      ORDER BY d.updated_at DESC LIMIT 8`).all(),
+    db.prepare('SELECT * FROM requests ORDER BY created_at DESC LIMIT 5').all(),
+    db.prepare(`
+      SELECT u.id, u.full_name, u.username,
+        (SELECT COUNT(*) FROM deals d WHERE d.owner_id = u.id AND d.stage NOT IN ('done','declined')) AS open_deals
+      FROM users u WHERE u.active = 1 ORDER BY u.username`).all(),
+  ]);
+  const stale = await dealsWithNames(staleRows);
+  const recentDeals = await dealsWithNames(recentRows);
   res.json({
     leads_today: leadsToday,
     clients_total: clientsTotal,
