@@ -6,9 +6,9 @@
   --bg-alt: #0c0c0d;
   --bg-card: #111112;
   --line: #1e1e20;
-  --red: #e4002b;
+  --red: #d946ef;
   --yellow: #ffe800;
-  --blue: #1e64ff;
+  --blue: #22d3ee;
   --gray: #2e2e2e;
   --white: #f4f4f4;
   --text: #e9e9ea;
@@ -549,10 +549,10 @@ ul { list-style: none; }
   background-clip: text;
   color: transparent;
 }
-.step:nth-child(1) .step__num { background: linear-gradient(180deg, var(--red), #7a0018); -webkit-background-clip: text; background-clip: text; }
+.step:nth-child(1) .step__num { background: linear-gradient(180deg, var(--red), #86198f); -webkit-background-clip: text; background-clip: text; }
 .step:nth-child(2) .step__num { background: linear-gradient(180deg, var(--yellow), #8a7a00); -webkit-background-clip: text; background-clip: text; }
 .step:nth-child(3) .step__num { background: linear-gradient(180deg, var(--white), #6a6a6e); -webkit-background-clip: text; background-clip: text; }
-.step:nth-child(4) .step__num { background: linear-gradient(180deg, var(--blue), #0a2f8a); -webkit-background-clip: text; background-clip: text; }
+.step:nth-child(4) .step__num { background: linear-gradient(180deg, var(--blue), #155e75); -webkit-background-clip: text; background-clip: text; }
 .step h3 { font-size: 17.5px; font-weight: 800; color: var(--white); margin-bottom: 9px; }
 .step p { font-size: 14px; color: var(--muted); line-height: 1.65; }
 .step::after {
@@ -697,8 +697,8 @@ ul { list-style: none; }
 /* ---------- контакты ---------- */
 .section--contacts {
   background:
-    radial-gradient(ellipse 60% 40% at 85% 10%, rgba(30,100,255,.07), transparent 60%),
-    radial-gradient(ellipse 50% 40% at 10% 90%, rgba(228,0,43,.06), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 85% 10%, rgba(34,211,238,.07), transparent 60%),
+    radial-gradient(ellipse 50% 40% at 10% 90%, rgba(217,70,239,.06), transparent 60%),
     var(--bg);
 }
 .contacts {
@@ -743,7 +743,7 @@ ul { list-style: none; }
   color: var(--text);
   transition: .18s;
 }
-.messenger:hover { border-color: var(--blue); color: var(--white); background: rgba(30,100,255,.1); }
+.messenger:hover { border-color: var(--blue); color: var(--white); background: rgba(34,211,238,.1); }
 .messenger--tg:hover { border-color: #2aabee; background: rgba(42,171,238,.12); }
 .messenger--wa:hover { border-color: #25d366; background: rgba(37,211,102,.12); }
 .messenger--vk:hover { border-color: #4c75a3; background: rgba(76,117,163,.14); }
@@ -777,7 +777,7 @@ ul { list-style: none; }
   background: var(--red);
   border-radius: 50% 50% 50% 0;
   transform: rotate(-45deg);
-  box-shadow: 0 0 0 6px rgba(228,0,43,.2);
+  box-shadow: 0 0 0 6px rgba(217,70,239,.2);
 }
 .contacts__directions { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
 
