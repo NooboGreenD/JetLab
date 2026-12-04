@@ -211,6 +211,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS site_content (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
 CREATE INDEX IF NOT EXISTS idx_deals_client ON deals(client_id);
 CREATE INDEX IF NOT EXISTS idx_deals_owner ON deals(owner_id);
@@ -342,6 +348,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_audit_user (user_id),
   CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS site_content (
+  id INT NOT NULL,
+  data MEDIUMTEXT NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `;
 
@@ -517,6 +530,44 @@ async function seedDemo() {
   console.log('[db] добавлены демонстрационные данные CRM и пользователь manager/manager2026');
 }
 
+/* ================= контент сайта (в БД) ================= */
+// Весь контент редактора «Сайт» хранится одной строкой в site_content:
+// обновления кода его больше не трогают (файл data/content.json — только
+// исторический источник для первой загрузки).
+function nowStamp() {
+  return new Date().toISOString().replace('T', ' ').slice(0, 19);
+}
+
+async function loadContentDoc() {
+  const row = await db.prepare('SELECT data FROM site_content WHERE id = ?').get(1);
+  if (!row) return null;
+  try { return JSON.parse(row.data); } catch (e) { console.warn('[db] контент в БД повреждён:', e.message); return null; }
+}
+
+async function saveContentDoc(content) {
+  const json = JSON.stringify(content);
+  const r = await db.prepare('UPDATE site_content SET data = ?, updated_at = ? WHERE id = ?').run(json, nowStamp(), 1);
+  if (!r.changes) await db.prepare('INSERT INTO site_content (id, data) VALUES (?, ?)').run(1, json);
+}
+
+async function seedContent() {
+  if (await db.prepare('SELECT id FROM site_content WHERE id = ?').get(1)) return;
+  let doc = null;
+  const candidates = [
+    path.join(DATA_DIR, 'content.json'),                            // правки, сделанные до переезда в БД
+    path.join(__dirname, 'data', 'content.default.json'),           // эталон из репозитория
+    path.join(DATA_DIR, 'content.default.json'),
+  ];
+  for (const f of candidates) {
+    try {
+      doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (doc) break;
+    } catch { /* пробуем следующий файл */ }
+  }
+  if (doc) { await saveContentDoc(doc); console.log('[db] контент сайта загружен в БД'); }
+  else console.warn('[db] не удалось загрузить контент сайта — нет файлов-источников');
+}
+
 /* ================= инициализация ================= */
 async function init() {
   if (driver === 'mysql') {
@@ -529,6 +580,7 @@ async function init() {
   }
   await migrateLegacyAuth();
   await migrateLegacyRequests();
+  await seedContent();
   await seedDemo();
   // чистка просроченных сессий
   await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
@@ -552,4 +604,4 @@ async function audit(userId, action, entity, entityId, detail) {
     .run(userId || null, action, entity || '', String(entityId ?? ''), detail || '');
 }
 
-module.exports = { ready, db, driver, STAGES, ACTIVITY_KINDS, hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR };
+module.exports = { ready, db, driver, loadContentDoc, saveContentDoc, STAGES, ACTIVITY_KINDS, hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR };

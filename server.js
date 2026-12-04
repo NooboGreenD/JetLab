@@ -8,7 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR } = require('./db');
+const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR, loadContentDoc, saveContentDoc } = require('./db');
 const crmRouter = require('./crm-api');
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
@@ -21,31 +21,23 @@ const PORT = process.env.PORT || 3000;
 // попыток входа и журнала аудита. Локально (без прокси) поведение прежнее.
 app.set('trust proxy', 'loopback');
 
-const CONTENT_FILE = path.join(DATA_DIR, 'content.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 часов
 
 app.use(express.json({ limit: '2mb' }));
 
-/* ---------- контент сайта (JSON) ---------- */
+/* ---------- контент сайта (хранится в БД: site_content) ---------- */
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
-function writeJson(file, data) {
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
-}
-function loadContent() {
-  const content = readJson(CONTENT_FILE, null);
-  if (content) return content;
-  // эталон лежит в папке проекта; при первой загрузке копируем в рабочую директорию
-  const fallback = readJson(path.join(__dirname, 'data', 'content.default.json'), null)
+async function loadContent() {
+  const doc = await loadContentDoc();
+  if (doc) return doc;
+  // страховка, если таблица пуста: эталон из репозитория
+  return readJson(path.join(__dirname, 'data', 'content.default.json'), null)
     || readJson(path.join(DATA_DIR, 'content.default.json'), null);
-  if (fallback) writeJson(CONTENT_FILE, fallback);
-  return fallback;
 }
-function saveContent(content) { writeJson(CONTENT_FILE, content); }
+async function saveContent(content) { await saveContentDoc(content); }
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 function sanitizeText(v, max = 5000) { return typeof v === 'string' ? v.slice(0, max) : ''; }
@@ -89,7 +81,7 @@ function requireRole(role) {
 
 /* ---------- публичный контент ---------- */
 app.get('/api/content', ah(async (req, res) => {
-  res.json(loadContent());
+  res.json(await loadContent());
 }));
 
 /* ---------- вход/выход ---------- */
@@ -117,7 +109,7 @@ app.get('/api/admin/check', ah(requireAuth), ah(async (req, res) => {
 
 /* ---------- контент сайта (только admin) ---------- */
 app.get('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
-  res.json(loadContent());
+  res.json(await loadContent());
 }));
 
 app.put('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
@@ -125,7 +117,7 @@ app.put('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (r
   if (!isPlainObject(content) || !isPlainObject(content.settings) || !isPlainObject(content.hero)) {
     return res.status(400).json({ error: 'Некорректные данные' });
   }
-  saveContent(content);
+  await saveContent(content);
   await audit(req.user.id, 'content.save', 'content', '', 'Сохранение контента сайта');
   res.json({ ok: true });
 }));
@@ -133,7 +125,7 @@ app.put('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (r
 app.get('/api/admin/export', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="jetlab-content.json"');
-  res.send(JSON.stringify(loadContent(), null, 2));
+  res.send(JSON.stringify(await loadContent(), null, 2));
 }));
 
 app.post('/api/admin/import', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
@@ -141,7 +133,7 @@ app.post('/api/admin/import', ah(requireAuth), requireRole('admin'), ah(async (r
   if (!isPlainObject(content) || !isPlainObject(content.settings) || !isPlainObject(content.hero)) {
     return res.status(400).json({ error: 'Файл не похож на контент JetLab' });
   }
-  saveContent(content);
+  await saveContent(content);
   await audit(req.user.id, 'content.import', 'content', '', 'Импорт контента сайта');
   res.json({ ok: true });
 }));

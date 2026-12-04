@@ -10,3 +10,4 @@ data/*.db-shm
 /public/.htaccess
 tmp/
 /public_html
+data/content.json
