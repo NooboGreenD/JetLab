@@ -60,6 +60,14 @@ PassengerAppEnv production
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json image/svg+xml
 </IfModule>
+# Без Cache-Control браузер кэширует js/css по эвристике («свежесть» = 10%
+# от возраста файла) и после обновления показывает СТАРУЮ админку, хотя
+# сервер уже новый. no-cache = перепроверка при каждой загрузке (304, дёшево).
+<IfModule mod_headers.c>
+  <FilesMatch "\\.(js|css|html|svg|png|jpg|jpeg|gif|webp|ico|woff2?)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
 EOF
 # Строку PassengerFriendlyErrorPages раскомментируйте ВРЕМЕННО для отладки:
 # подробный отчёт об ошибке прямо в браузере (после отладки убрать обратно).
