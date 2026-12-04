@@ -125,6 +125,98 @@ async function main() {
     r = await req('POST', '/api/requests', { body: { name: '', phone: '' } });
     check('валидация заявки → 400', r.status === 400);
 
+    console.log('\n== Бухгалтерия ==');
+    r = await req('GET', '/api/install/catalog', { token: MT });
+    check('справочник смет засеян (≥ 40 позиций)', r.status === 200 && r.data.length >= 40, `got ${r.data.length}`);
+
+    r = await req('POST', '/api/finance/transactions', { token: MT, body: { type: 'expense', category: 'Запчасти и материалы', amount: 1500, date: '2026-11-30', comment: 'Кабель UTP' } });
+    check('создание расхода менеджером', r.status === 200 && r.data.id);
+    const FIN1 = r.data.id;
+    r = await req('POST', '/api/finance/transactions', { token: MT, body: { type: 'income', category: 'Монтаж', amount: 5000, date: '2026-11-30' } });
+    check('создание прихода', r.status === 200 && r.data.type === 'income');
+    const FIN2 = r.data.id;
+
+    r = await req('GET', '/api/finance/transactions?from=2026-11-30&to=2026-11-30', { token: MT });
+    check('сводка за период: доход 5000 / расход 1500 / прибыль 3500',
+      r.status === 200 && r.data.totals.income === 5000 && r.data.totals.expense === 1500 && r.data.totals.profit === 3500,
+      JSON.stringify(r.data.totals && { i: r.data.totals.income, e: r.data.totals.expense }));
+    check('строки операций вернулись', r.data.rows.length === 2, `got ${r.data.rows.length}`);
+    check('категории-подсказки отданы клиенту', Array.isArray(r.data.categories.income));
+
+    r = await req('POST', '/api/finance/transactions', { token: MT, body: { type: 'weird', amount: 100 } });
+    check('невалидный тип операции → 400', r.status === 400);
+    r = await req('POST', '/api/finance/transactions', { token: MT, body: { type: 'income', amount: -5 } });
+    check('отрицательная сумма → 400', r.status === 400);
+
+    r = await req('PATCH', `/api/finance/transactions/${FIN1}`, { token: MT, body: { amount: 2000 } });
+    check('правка суммы операции', r.status === 200 && r.data.amount === 2000);
+
+    r = await req('DELETE', `/api/finance/transactions/${FIN1}`, { token: MT });
+    check('менеджер не удаляет операции → 403', r.status === 403);
+
+    r = await req('GET', '/api/finance/export.csv', { token: MT });
+    check('CSV-экспорт бухгалтерии', r.status === 200 && String(r.data).includes('Запчасти и материалы'));
+
+    console.log('\n== Монтажные проекты и сметы ==');
+    r = await req('POST', '/api/install/projects', { token: MT, body: { title: '', kind: 'video' } });
+    check('проект без названия → 400', r.status === 400);
+    r = await req('POST', '/api/install/projects', { token: MT, body: { title: 'Видеонаблюдение склад', kind: 'video', client_id: CID, address: 'Псков, ул. Складская, 1', status: 'work' } });
+    check('создание проекта', r.status === 200 && r.data.id && r.data.status === 'work');
+    const PID = r.data.id;
+
+    r = await req('POST', `/api/install/projects/${PID}/items`, { token: MT, body: { section: 'Работы', name: 'Монтаж уличной камеры', unit: 'точка', qty: 4, price_work: 800 } });
+    check('позиция: работы', r.status === 200 && r.data.price_work === 800);
+    r = await req('POST', `/api/install/projects/${PID}/items`, { token: MT, body: { section: 'Оборудование', name: 'Камера IP', unit: 'шт', qty: 4, price_cost: 2500, price_sell: 3500 } });
+    check('позиция: оборудование', r.status === 200);
+    r = await req('POST', `/api/install/projects/${PID}/items`, { token: MT, body: { section: 'Оборудование', name: 'Видеорегистратор', unit: 'шт', qty: 1, price_cost: 4500, price_sell: 6000 } });
+    check('позиция: регистратор', r.status === 200);
+    r = await req('POST', `/api/install/projects/${PID}/items`, { token: MT, body: { section: 'Работы', name: 'Некорректная', qty: 0 } });
+    check('кол-во 0 → 400', r.status === 400);
+
+    r = await req('GET', `/api/install/projects/${PID}`, { token: MT });
+    check('итоги сметы: клиент 23200 / расход 14500 / прибыль 8700',
+      r.status === 200 && r.data.totals.total_client === 23200 && r.data.totals.total_cost === 14500 && r.data.totals.total_profit === 8700,
+      JSON.stringify(r.data.totals));
+    check('3 позиции в проекте', r.data.items.length === 3);
+    check('имя клиента подтянуто', r.data.client_name === 'Интегро Клиент');
+
+    r = await req('POST', '/api/finance/transactions', { token: MT, body: { type: 'income', category: 'Монтаж', amount: 23200, date: '2026-11-30', project_id: PID } });
+    check('приход со связью с проектом', r.status === 200 && r.data.project_id === PID);
+
+    r = await req('GET', `/api/install/projects/${PID}`, { token: MT });
+    check('операция видна в карточке проекта', r.data.transactions.length === 1 && r.data.transactions[0].amount === 23200);
+
+    r = await req('GET', `/api/install/projects/${PID}/export.csv`, { token: MT });
+    check('экспорт сметы CSV', r.status === 200 && String(r.data).includes('Смета для клиента') && String(r.data).includes('23200'));
+
+    r = await req('GET', '/api/install/projects?status=work&q=склад', { token: MT });
+    check('фильтр списка проектов', r.status === 200 && r.data.length === 1 && r.data[0].id === PID && r.data[0].total_client === 23200);
+
+    r = await req('GET', '/api/install/catalog?q=камер', { token: MT });
+    check('поиск по справочнику', r.status === 200 && r.data.some((c) => c.name.includes('Камера уличная')));
+    r = await req('POST', '/api/install/catalog', { token: MT, body: { kind: 'work', section: 'Прочее', name: 'Выезд на объект', unit: 'выезд', price_work: 500 } });
+    check('добавление позиции в справочник', r.status === 200 && r.data.id);
+    const CAT1 = r.data.id;
+    r = await req('DELETE', `/api/install/catalog/${CAT1}`, { token: MT });
+    check('менеджер не удаляет из справочника → 403', r.status === 403);
+    r = await req('DELETE', `/api/install/catalog/${CAT1}`, { token: AT });
+    check('админ удаляет из справочника', r.status === 200);
+
+    r = await req('PATCH', `/api/install/projects/${PID}`, { token: MT, body: { status: 'done' } });
+    check('смена статуса проекта', r.status === 200 && r.data.status === 'done');
+    r = await req('PATCH', `/api/install/projects/${PID}`, { token: MT, body: { status: 'alien' } });
+    check('неизвестный статус → 400', r.status === 400);
+
+    r = await req('DELETE', `/api/install/projects/${PID}`, { token: MT });
+    check('менеджер не удаляет проекты → 403', r.status === 403);
+    r = await req('DELETE', `/api/install/projects/${PID}`, { token: AT });
+    check('админ удаляет проект', r.status === 200);
+    r = await req('GET', `/api/install/projects/${PID}`, { token: AT });
+    check('удалённый проект → 404', r.status === 404);
+    r = await req('GET', '/api/finance/transactions', { token: AT });
+    const linked = r.data.rows.find((t) => t.amount === 23200);
+    check('связь операции с проектом обнулена (ON DELETE SET NULL)', !!linked && linked.project_id == null);
+
     console.log('\n== Сотрудники ==');
     r = await req('POST', '/api/crm/users', { token: AT, body: { username: 'sidorov', password: 'pass12345', role: 'manager', full_name: 'Сидоров' } });
     check('создание сотрудника', r.status === 200 && r.data.username === 'sidorov');

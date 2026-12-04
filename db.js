@@ -217,6 +217,58 @@ CREATE TABLE IF NOT EXISTS site_content (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS install_projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'video' CHECK (kind IN ('video','electric','other')),
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  address TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'plan' CHECK (status IN ('plan','work','done','cancelled')),
+  start_date TEXT,
+  end_date TEXT,
+  comment TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS install_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES install_projects(id) ON DELETE CASCADE,
+  section TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT 'шт',
+  qty REAL NOT NULL DEFAULT 1,
+  price_cost INTEGER NOT NULL DEFAULT 0,
+  price_sell INTEGER NOT NULL DEFAULT 0,
+  price_work INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS install_catalog (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL DEFAULT 'material' CHECK (kind IN ('material','work')),
+  section TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT 'шт',
+  price_cost INTEGER NOT NULL DEFAULT 0,
+  price_sell INTEGER NOT NULL DEFAULT 0,
+  price_work INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS finance_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL CHECK (type IN ('income','expense')),
+  category TEXT NOT NULL DEFAULT '',
+  amount INTEGER NOT NULL DEFAULT 0,
+  date TEXT NOT NULL DEFAULT (date('now')),
+  comment TEXT NOT NULL DEFAULT '',
+  deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
+  project_id INTEGER REFERENCES install_projects(id) ON DELETE SET NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
 CREATE INDEX IF NOT EXISTS idx_deals_client ON deals(client_id);
 CREATE INDEX IF NOT EXISTS idx_deals_owner ON deals(owner_id);
@@ -356,6 +408,68 @@ CREATE TABLE IF NOT EXISTS site_content (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS install_projects (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  kind VARCHAR(16) NOT NULL DEFAULT 'video',
+  client_id INT NULL,
+  address VARCHAR(500) NOT NULL DEFAULT '',
+  status VARCHAR(16) NOT NULL DEFAULT 'plan',
+  start_date DATE NULL,
+  end_date DATE NULL,
+  comment VARCHAR(2000) NOT NULL DEFAULT '',
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_install_status (status),
+  CONSTRAINT fk_ip_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE SET NULL,
+  CONSTRAINT fk_ip_user FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS install_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  project_id INT NOT NULL,
+  section VARCHAR(200) NOT NULL DEFAULT '',
+  name VARCHAR(300) NOT NULL,
+  unit VARCHAR(32) NOT NULL DEFAULT 'шт',
+  qty DOUBLE NOT NULL DEFAULT 1,
+  price_cost INT NOT NULL DEFAULT 0,
+  price_sell INT NOT NULL DEFAULT 0,
+  price_work INT NOT NULL DEFAULT 0,
+  sort_order INT NOT NULL DEFAULT 0,
+  KEY idx_items_project (project_id),
+  CONSTRAINT fk_items_project FOREIGN KEY (project_id) REFERENCES install_projects (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS install_catalog (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  kind VARCHAR(16) NOT NULL DEFAULT 'material',
+  section VARCHAR(200) NOT NULL DEFAULT '',
+  name VARCHAR(300) NOT NULL,
+  unit VARCHAR(32) NOT NULL DEFAULT 'шт',
+  price_cost INT NOT NULL DEFAULT 0,
+  price_sell INT NOT NULL DEFAULT 0,
+  price_work INT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS finance_transactions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  type VARCHAR(16) NOT NULL,
+  category VARCHAR(120) NOT NULL DEFAULT '',
+  amount INT NOT NULL DEFAULT 0,
+  date DATE NOT NULL,
+  comment VARCHAR(1000) NOT NULL DEFAULT '',
+  deal_id INT NULL,
+  project_id INT NULL,
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_fin_date (date),
+  KEY idx_fin_type (type),
+  CONSTRAINT fk_fin_deal FOREIGN KEY (deal_id) REFERENCES deals (id) ON DELETE SET NULL,
+  CONSTRAINT fk_fin_project FOREIGN KEY (project_id) REFERENCES install_projects (id) ON DELETE SET NULL,
+  CONSTRAINT fk_fin_user FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `;
 
 /* ================= константы ================= */
@@ -368,6 +482,25 @@ const STAGES = [
   { id: 'declined', name: 'Отклонено', color: '#8a8a92' },
 ];
 const ACTIVITY_KINDS = ['call', 'meeting', 'email', 'note', 'task'];
+
+/* Монтажные проекты: типы объектов и статусы (единые для API и админки). */
+const INSTALL_KINDS = [
+  { id: 'video', name: 'Видеонаблюдение' },
+  { id: 'electric', name: 'Электромонтаж' },
+  { id: 'other', name: 'Прочий монтаж' },
+];
+const INSTALL_STATUSES = [
+  { id: 'plan', name: 'Планируется', color: '#22d3ee' },
+  { id: 'work', name: 'В работе', color: '#ffe800' },
+  { id: 'done', name: 'Сдан', color: '#3ddc84' },
+  { id: 'cancelled', name: 'Отменён', color: '#8a8a92' },
+];
+
+/* Бухгалтерия: категории операций (подсказки в админке; поле свободное). */
+const FINANCE_CATEGORIES = {
+  income: ['Ремонт и услуги', 'Монтаж', 'Продажа оборудования', 'Обслуживание', 'Прочее'],
+  expense: ['Запчасти и материалы', 'Монтаж (закупка)', 'Транспорт', 'Аренда', 'Зарплата', 'Налоги и взносы', 'Связь и ПО', 'Прочее'],
+};
 
 /* ================= пароли ================= */
 function hashPassword(password, salt) {
@@ -568,6 +701,72 @@ async function seedContent() {
   else console.warn('[db] не удалось загрузить контент сайта — нет файлов-источников');
 }
 
+/* Справочник позиций для смет: типовые работы и материалы по видеонаблюдению
+ * и электромонтажу. Загружается один раз при пустой таблице; далее
+ * редактируется в админке (вкладка «Справочник смет»). */
+async function seedInstallCatalog() {
+  const count = (await db.prepare('SELECT COUNT(*) c FROM install_catalog').get()).c;
+  if (count > 0) return;
+  // [kind, section, name, unit, price_cost, price_sell, price_work]
+  const rows = [
+    // ——— Видеонаблюдение: работы ———
+    ['work', 'Видеонаблюдение — работы', 'Монтаж уличной камеры', 'точка', 0, 0, 800],
+    ['work', 'Видеонаблюдение — работы', 'Монтаж внутренней камеры', 'точка', 0, 0, 600],
+    ['work', 'Видеонаблюдение — работы', 'Прокладка кабеля в гофре', 'м.п.', 0, 0, 150],
+    ['work', 'Видеонаблюдение — работы', 'Прокладка кабеля в кабель-канале', 'м.п.', 0, 0, 100],
+    ['work', 'Видеонаблюдение — работы', 'Установка и настройка видеорегистратора', 'шт', 0, 0, 1000],
+    ['work', 'Видеонаблюдение — работы', 'Монтаж и настройка PoE-коммутатора', 'шт', 0, 0, 700],
+    ['work', 'Видеонаблюдение — работы', 'Установка монтажного шкафа', 'шт', 0, 0, 1500],
+    ['work', 'Видеонаблюдение — работы', 'Сверление отверстий в стене', 'шт', 0, 0, 200],
+    ['work', 'Видеонаблюдение — работы', 'Обжатие и маркировка кабеля', 'точка', 0, 0, 100],
+    ['work', 'Видеонаблюдение — работы', 'Настройка удалённого доступа (P2P)', 'компл', 0, 0, 500],
+    ['work', 'Видеонаблюдение — работы', 'Монтаж ИБП для регистратора', 'шт', 0, 0, 600],
+    ['work', 'Видеонаблюдение — работы', 'Пусконаладка системы видеонаблюдения', 'компл', 0, 0, 2000],
+    // ——— Видеонаблюдение: материалы ———
+    ['material', 'Видеонаблюдение — оборудование', 'Камера уличная IP 4МП (IP67)', 'шт', 2500, 3500, 0],
+    ['material', 'Видеонаблюдение — оборудование', 'Камера внутренняя IP 4МП', 'шт', 2000, 2900, 0],
+    ['material', 'Видеонаблюдение — оборудование', 'Видеорегистратор NVR, 8 каналов', 'шт', 4500, 6000, 0],
+    ['material', 'Видеонаблюдение — оборудование', 'HDD 1 ТБ для регистратора', 'шт', 3500, 4500, 0],
+    ['material', 'Видеонаблюдение — оборудование', 'Коммутатор PoE, 8 портов', 'шт', 3000, 4000, 0],
+    ['material', 'Видеонаблюдение — оборудование', 'ИБП 12В / 9А·ч', 'шт', 2200, 3000, 0],
+    ['material', 'Видеонаблюдение — кабели', 'Кабель UTP Cat.5e', 'м.п.', 12, 16, 0],
+    ['material', 'Видеонаблюдение — кабели', 'Коннектор RJ-45', 'шт', 15, 40, 0],
+    ['material', 'Видеонаблюдение — кабели', 'Гофра ПВХ Ø16 мм', 'м.п.', 12, 20, 0],
+    ['material', 'Видеонаблюдение — кабели', 'Кабель-канал 40×60 мм', 'м.п.', 25, 45, 0],
+    ['material', 'Видеонаблюдение — расходники', 'Кронштейн для камеры', 'шт', 80, 150, 0],
+    ['material', 'Видеонаблюдение — расходники', 'Монтажная коробка герметичная IP65', 'шт', 350, 550, 0],
+    ['material', 'Видеонаблюдение — расходники', 'Хомуты стяжные', 'шт', 3, 10, 0],
+    // ——— Электромонтаж: работы ———
+    ['work', 'Электромонтаж — работы', 'Установка розетки', 'точка', 0, 0, 350],
+    ['work', 'Электромонтаж — работы', 'Установка выключателя', 'точка', 0, 0, 300],
+    ['work', 'Электромонтаж — работы', 'Установка люстры / светильника', 'шт', 0, 0, 500],
+    ['work', 'Электромонтаж — работы', 'Монтаж подрозетника', 'шт', 0, 0, 150],
+    ['work', 'Электромонтаж — работы', 'Прокладка кабеля открытым способом', 'м.п.', 0, 0, 120],
+    ['work', 'Электромонтаж — работы', 'Штробление и прокладка кабеля в стене', 'м.п.', 0, 0, 350],
+    ['work', 'Электромонтаж — работы', 'Сборка и монтаж щита', 'шт', 0, 0, 2500],
+    ['work', 'Электромонтаж — работы', 'Установка автомата / УЗО', 'шт', 0, 0, 250],
+    ['work', 'Электромонтаж — работы', 'Заземление контура', 'компл', 0, 0, 3000],
+    ['work', 'Электромонтаж — работы', 'Прозвонка и маркировка линий', 'точка', 0, 0, 100],
+    ['work', 'Электромонтаж — работы', 'Пусконаладка электросети', 'компл', 0, 0, 1500],
+    // ——— Электромонтаж: материалы ———
+    ['material', 'Электромонтаж — кабели', 'Кабель ВВГнг 3×2,5', 'м.п.', 28, 40, 0],
+    ['material', 'Электромонтаж — кабели', 'Кабель ВВГнг 3×1,5', 'м.п.', 18, 28, 0],
+    ['material', 'Электромонтаж — кабели', 'Кабель ВВГнг 5×4 (ввод)', 'м.п.', 85, 120, 0],
+    ['material', 'Электромонтаж — кабели', 'Провод ПВС 2×0,75', 'м.п.', 12, 20, 0],
+    ['material', 'Электромонтаж — щит и защита', 'Автомат ABB/Schneider C16', 'шт', 350, 550, 0],
+    ['material', 'Электромонтаж — щит и защита', 'УЗО 30 мА / 40 А', 'шт', 1200, 1700, 0],
+    ['material', 'Электромонтаж — щит и защита', 'Монтажный щит на 24 модуля', 'шт', 850, 1300, 0],
+    ['material', 'Электромонтаж — щит и защита', 'Клеммники WAGO (уп. 5 шт.)', 'уп.', 90, 160, 0],
+    ['material', 'Электромонтаж — точка', 'Розетка 16 А с заземлением', 'шт', 120, 250, 0],
+    ['material', 'Электромонтаж — точка', 'Выключатель одноклавишный', 'шт', 80, 180, 0],
+    ['material', 'Электромонтаж — точка', 'Подрозетник Ø68 мм', 'шт', 40, 90, 0],
+  ];
+  const ins = db.prepare(`INSERT INTO install_catalog (kind, section, name, unit, price_cost, price_sell, price_work)
+    VALUES (?,?,?,?,?,?,?)`);
+  for (const r of rows) await ins.run(...r);
+  console.log(`[db] справочник смет загружен: ${rows.length} позиций`);
+}
+
 /* ================= инициализация ================= */
 async function init() {
   if (driver === 'mysql') {
@@ -581,6 +780,7 @@ async function init() {
   await migrateLegacyAuth();
   await migrateLegacyRequests();
   await seedContent();
+  await seedInstallCatalog();
   await seedDemo();
   // чистка просроченных сессий
   await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
@@ -604,4 +804,8 @@ async function audit(userId, action, entity, entityId, detail) {
     .run(userId || null, action, entity || '', String(entityId ?? ''), detail || '');
 }
 
-module.exports = { ready, db, driver, loadContentDoc, saveContentDoc, STAGES, ACTIVITY_KINDS, hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR };
+module.exports = {
+  ready, db, driver, loadContentDoc, saveContentDoc,
+  STAGES, ACTIVITY_KINDS, INSTALL_KINDS, INSTALL_STATUSES, FINANCE_CATEGORIES,
+  hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR,
+};

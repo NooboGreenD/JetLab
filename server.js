@@ -10,6 +10,8 @@ const crypto = require('crypto');
 
 const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR, loadContentDoc, saveContentDoc } = require('./db');
 const crmRouter = require('./crm-api');
+const financeRouter = require('./finance-api');
+const installRouter = require('./install-api');
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -229,6 +231,10 @@ app.delete('/api/admin/requests/:id', ah(requireAuth), requireRole('admin'), ah(
 
 /* ---------- CRM ---------- */
 app.use('/api/crm', ah(requireAuth), crmRouter);
+
+/* ---------- бухгалтерия и монтажные проекты ---------- */
+app.use('/api/finance', ah(requireAuth), financeRouter);
+app.use('/api/install', ah(requireAuth), installRouter);
 
 /* ---------- статика ---------- */
 app.use('/fontsource', express.static(path.join(__dirname, 'node_modules', '@fontsource', 'montserrat')));
