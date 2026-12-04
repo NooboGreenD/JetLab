@@ -16,6 +16,12 @@
   --font: 'Montserrat', 'Segoe UI', Arial, sans-serif;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* Атрибут hidden должен побеждать любые display-правила компонентов.
+   Без этого правила (например, .savebar{display:flex}) панель «Есть
+   несохранённые изменения» оставалась видна после каждой загрузки. */
+[hidden] { display: none !important; }
+
 body {
   font-family: var(--font);
   background: var(--bg);

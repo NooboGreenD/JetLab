@@ -3,7 +3,12 @@ const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const content = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'content.json'), 'utf8'));
+/* data/content.json — runtime-файл пользователя (в git не входит), в чистом
+   чекауте его нет; берём дефолтный контент проекта. */
+const contentPath = fs.existsSync(path.join(__dirname, '..', 'data', 'content.json'))
+  ? path.join(__dirname, '..', 'data', 'content.json')
+  : path.join(__dirname, '..', 'data', 'content.default.json');
+const content = JSON.parse(fs.readFileSync(contentPath, 'utf8'));
 let failed = 0;
 function check(name, cond) {
   console.log((cond ? '  ✓ ' : '  ✗ ') + name);

@@ -1,0 +1,29 @@
+# Keep-alive для сайта на Beget
+#
+# Passenger гасит процесс приложения на простое (~5 минут), поэтому первый
+# запрос после простоя ждёт холодного старта. Этот workflow пингует сайт
+# каждые 4 минуты — приложение не остываёт, и обновление страницы почти
+# всегда идёт «с ходу».
+#
+# Условия:
+#   - scheduled-workflow выполняется только с ветки по умолчанию (main),
+#     то есть заработает сразу после мержа;
+#   - репозиторий публичный → запуски Actions бесплатны;
+#   - ничего настраивать на Beget не нужно.
+name: Keep-alive (Beget)
+
+on:
+  schedule:
+    - cron: '*/4 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Пробуждение сайта
+        run: |
+          curl -sS -o /dev/null -w 'HTTP %{http_code} за %{time_total}s\n' \
+            --max-time 60 http://deamonzl.beget.tech/ \
+          || { echo '::error::Сайт не ответил — проверьте деплой на Beget'; exit 1; }
