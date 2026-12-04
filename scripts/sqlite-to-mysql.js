@@ -18,7 +18,7 @@ const path = require('path');
 const fs = require('fs');
 const { ready, db, driver, DATA_DIR } = require('../db');
 
-const TABLES = ['users', 'sessions', 'clients', 'deals', 'deal_events', 'activities', 'requests', 'audit_log'];
+const TABLES = ['users', 'sessions', 'clients', 'deals', 'deal_events', 'activities', 'requests', 'audit_log', 'site_content'];
 
 async function main() {
   await ready;
