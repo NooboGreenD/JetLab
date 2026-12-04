@@ -16,6 +16,11 @@
     owners: [],       // для фильтров и форм
     clientsCache: [], // для селектов
     requestsCache: [],
+    finance: { preset: 'month', from: '', to: '', type: '', q: '' },
+    installFilter: { status: '', q: '' },
+    installOpenId: null,
+    catalogFilter: { kind: '', q: '' },
+    catalogCache: null, // справочник смет (загружается лениво)
   };
 
   const STAGES = [
@@ -265,6 +270,11 @@
     { id: 'deals', title: 'Сделки', special: 'deals' },
     { id: 'tasks', title: 'Задачи', special: 'tasks' },
     { id: 'requests', title: 'Заявки', special: 'requests' },
+    { group: 'Монтаж' },
+    { id: 'install', title: 'Проекты', special: 'install', subtitle: 'Монтажные объекты: видеонаблюдение и электромонтаж, сметы и прибыль' },
+    { id: 'catalog', title: 'Справочник смет', special: 'catalog', subtitle: 'Типовые работы и материалы для быстрой сборки смет' },
+    { group: 'Финансы' },
+    { id: 'finance', title: 'Бухгалтерия', special: 'finance', subtitle: 'Приход и расход: категории, периоды, связи со сделками и проектами' },
     { group: 'Сайт', adminOnly: true, siteSection: true },
     ...CONTENT_TABS.map((t) => ({ ...t, adminOnly: true, siteSection: true })),
     { group: 'Система' },
@@ -2017,6 +2027,20 @@
     $$('.nav-item').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tabId));
     $('#savebar').hidden = true;
 
+    // Если группа активной вкладки свёрнута — раскрыть (иначе пункт невидим).
+    const idx = MENU.findIndex((m) => m.id === tabId);
+    if (idx > 0) {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (MENU[i].group) {
+          if (!MENU[i].siteSection && isGroupCollapsed(MENU[i].group)) {
+            setGroupCollapsed(MENU[i].group, false);
+            buildSidebar();
+          }
+          break;
+        }
+      }
+    }
+
     const body = $('#tabBody');
     body.innerHTML = '';
 
@@ -2027,6 +2051,9 @@
         case 'deals': renderDeals(body); break;
         case 'tasks': renderTasks(body); break;
         case 'requests': renderRequestsTab(body); break;
+        case 'finance': renderFinanceTab(body); break;
+        case 'install': renderInstallTab(body); break;
+        case 'catalog': renderCatalogTab(body); break;
         case 'users': renderUsersTab(body); break;
         case 'audit': renderAuditTab(body); break;
         case 'access': renderAccessTab(body); break;
@@ -2061,20 +2088,53 @@
     });
   }
 
+  /* ---------- сворачиваемые группы меню (состояние в браузере) ---------- */
+  const GROUPS_KEY = 'jetlab_menuGroups';
+  function groupState() {
+    try { return JSON.parse(localStorage.getItem(GROUPS_KEY)) || {}; } catch { return {}; }
+  }
+  function isGroupCollapsed(name) { return !!groupState()[name]; }
+  function setGroupCollapsed(name, collapsed) {
+    const st = groupState();
+    if (collapsed) st[name] = 1; else delete st[name];
+    try { localStorage.setItem(GROUPS_KEY, JSON.stringify(st)); } catch { /* ignore */ }
+  }
+
   function buildSidebar() {
     const sb = $('#sidebar');
     sb.innerHTML = '';
+    const collapsed = groupState();
+    let currentGroup = null;
     MENU.forEach((m) => {
-      if (m.siteSection && siteHidden()) return; // раздел «Сайт» скрыт переключателем
+      if (m.siteSection && siteHidden()) { // раздел «Сайт» скрыт переключателем
+        if (m.group) currentGroup = null;
+        return;
+      }
       if (m.group) {
-        if (m.adminOnly && !isAdmin()) return;
-        const g = document.createElement('div');
-        g.className = 'sidebar__group';
-        g.textContent = m.group;
+        if (m.adminOnly && !isAdmin()) { currentGroup = null; return; }
+        currentGroup = m.group;
+        const isCol = !!collapsed[m.group];
+        const g = document.createElement('button');
+        g.type = 'button';
+        g.className = 'sidebar__group' + (isCol ? ' is-collapsed' : '');
+        g.setAttribute('aria-expanded', String(!isCol));
+        g.title = (isCol ? 'Показать' : 'Скрыть') + ' раздел «' + m.group + '»';
+        const caret = document.createElement('span');
+        caret.className = 'sidebar__group-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span');
+        label.textContent = m.group;
+        g.appendChild(caret);
+        g.appendChild(label);
+        g.addEventListener('click', () => {
+          setGroupCollapsed(m.group, !isCol);
+          buildSidebar();
+        });
         sb.appendChild(g);
         return;
       }
       if (m.adminOnly && !isAdmin()) return;
+      if (currentGroup && collapsed[currentGroup]) return; // группа свёрнута — пункты не показываем
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'nav-item';
@@ -2088,7 +2148,10 @@
         badge.hidden = true;
         b.appendChild(badge);
       }
-      b.addEventListener('click', () => renderTab(m.id));
+      b.addEventListener('click', () => {
+        if (m.id === 'install') state.installOpenId = null; // из карточки — в список
+        renderTab(m.id);
+      });
       sb.appendChild(b);
     });
 
@@ -2108,6 +2171,1209 @@
       });
       sb.appendChild(tog);
     }
+  }
+
+  /* ======================================================================
+     БУХГАЛТЕРИЯ · МОНТАЖНЫЕ ПРОЕКТЫ · СПРАВОЧНИК СМЕТ
+     ====================================================================== */
+  const INSTALL_KINDS = [
+    { id: 'video', name: 'Видеонаблюдение' },
+    { id: 'electric', name: 'Электромонтаж' },
+    { id: 'other', name: 'Прочий монтаж' },
+  ];
+  const INSTALL_STATUSES = [
+    { id: 'plan', name: 'Планируется', color: '#22d3ee' },
+    { id: 'work', name: 'В работе', color: '#ffe800' },
+    { id: 'done', name: 'Сдан', color: '#3ddc84' },
+    { id: 'cancelled', name: 'Отменён', color: '#8a8a92' },
+  ];
+  const KIND_NAME = Object.fromEntries(INSTALL_KINDS.map((k) => [k.id, k.name]));
+  const STATUS_META = Object.fromEntries(INSTALL_STATUSES.map((s) => [s.id, s]));
+
+  const fmtMoney = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₽';
+  const isoToday = () => new Date().toISOString().slice(0, 10);
+
+  function pillEl(text, cls) {
+    const s = document.createElement('span');
+    s.className = 'pill' + (cls ? ' ' + cls : '');
+    s.textContent = text;
+    return s;
+  }
+
+  function noteEl(text) {
+    const p = document.createElement('p');
+    p.className = 'empty-note';
+    p.textContent = text;
+    return p;
+  }
+
+  function statCard(label, value, sub, accent) {
+    const el = document.createElement('div');
+    el.className = 'stat-card';
+    if (accent) el.style.setProperty('--accent', accent);
+    el.innerHTML = '<div class="stat-card__value"></div><div class="stat-card__label"></div><div class="stat-card__sub"></div>';
+    el.querySelector('.stat-card__value').textContent = value;
+    el.querySelector('.stat-card__label').textContent = label;
+    el.querySelector('.stat-card__sub').textContent = sub || '';
+    return el;
+  }
+
+  /** Скачивание CSV с авторизацией (Bearer в заголовке). */
+  function downloadCsv(url, filename) {
+    fetch(url, { headers: { Authorization: 'Bearer ' + token } })
+      .then((r) => { if (!r.ok) throw new Error('Не удалось выгрузить CSV'); return r.blob(); })
+      .then((blob) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      })
+      .catch((e) => toast(e.message, true));
+  }
+
+  /** Поле формы в модалке: label + элемент. */
+  function modalField(grid, label) {
+    const w = document.createElement('label');
+    w.className = 'field';
+    w.innerHTML = `<span>${esc(label)}</span>`;
+    grid.appendChild(w);
+    return w;
+  }
+
+  function makeSelect(options, value) {
+    const s = document.createElement('select');
+    s.innerHTML = options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('');
+    if (value != null) s.value = value;
+    return s;
+  }
+
+  async function loadClientsForSelect(sel, placeholder) {
+    if (!state.clientsCache.length) {
+      try { state.clientsCache = await api('/api/crm/clients?limit=500'); } catch { /* ignore */ }
+    }
+    const keep = sel.value;
+    sel.innerHTML = `<option value="">${esc(placeholder)}</option>`
+      + state.clientsCache.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    sel.value = keep;
+  }
+
+  /* ------------------------- БУХГАЛТЕРИЯ ------------------------- */
+
+  function openFinanceModal(row, onSaved) {
+    openModal(row ? 'Операция' : 'Новая операция', (m, close) => {
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+
+      const typeF = modalField(grid, 'Тип *');
+      const typeSel = makeSelect([['income', 'Приход'], ['expense', 'Расход']], row ? row.type : 'income');
+      typeF.appendChild(typeSel);
+
+      const catF = modalField(grid, 'Категория');
+      const catInp = document.createElement('input');
+      catInp.placeholder = 'например, Монтаж';
+      catInp.value = row ? row.category : '';
+      const catList = document.createElement('datalist');
+      catList.id = 'finCatList';
+      catF.appendChild(catInp);
+      catF.appendChild(catList);
+      const fillCats = () => {
+        catList.innerHTML = '';
+        ((state.financeCats || {})[typeSel.value] || []).forEach((c) => {
+          const o = document.createElement('option');
+          o.value = c;
+          catList.appendChild(o);
+        });
+      };
+      typeSel.addEventListener('change', fillCats);
+      fillCats();
+
+      const amtF = modalField(grid, 'Сумма, ₽ *');
+      const amtInp = document.createElement('input');
+      amtInp.type = 'number'; amtInp.min = '1'; amtInp.step = '1';
+      amtInp.value = row ? row.amount : '';
+      amtF.appendChild(amtInp);
+
+      const dateF = modalField(grid, 'Дата *');
+      const dateInp = document.createElement('input');
+      dateInp.type = 'date';
+      dateInp.value = row ? row.date : isoToday();
+      dateF.appendChild(dateInp);
+
+      const prF = modalField(grid, 'Монтажный проект');
+      const prSel = document.createElement('select');
+      prSel.innerHTML = '<option value="">— без проекта —</option>';
+      prF.appendChild(prSel);
+      api('/api/install/projects').then((list) => {
+        list.forEach((p) => {
+          const o = document.createElement('option');
+          o.value = p.id;
+          o.textContent = p.title;
+          prSel.appendChild(o);
+        });
+        if (row && row.project_id) prSel.value = String(row.project_id);
+      }).catch(() => {});
+
+      const dealF = modalField(grid, 'Сделка');
+      const dealSel = document.createElement('select');
+      dealSel.innerHTML = '<option value="">— без сделки —</option>';
+      dealF.appendChild(dealSel);
+      api('/api/crm/deals').then((list) => {
+        list.forEach((d) => {
+          const o = document.createElement('option');
+          o.value = d.id;
+          o.textContent = d.title + (d.client_name ? ' — ' + d.client_name : '');
+          dealSel.appendChild(o);
+        });
+        if (row && row.deal_id) dealSel.value = String(row.deal_id);
+      }).catch(() => {});
+
+      const comF = modalField(grid, 'Комментарий');
+      const comInp = document.createElement('input');
+      comInp.placeholder = 'необязательно';
+      comInp.value = row ? row.comment : '';
+      comF.appendChild(comInp);
+
+      m.appendChild(grid);
+
+      const btn = document.createElement('button');
+      btn.className = 'btn btn--primary';
+      btn.textContent = 'Сохранить';
+      btn.addEventListener('click', async () => {
+        const amount = Number(amtInp.value);
+        if (!Number.isInteger(amount) || amount <= 0) return toast('Сумма — положительное целое число', true);
+        const payload = {
+          type: typeSel.value,
+          category: catInp.value.trim(),
+          amount,
+          date: dateInp.value || isoToday(),
+          comment: comInp.value.trim(),
+          project_id: prSel.value ? Number(prSel.value) : null,
+          deal_id: dealSel.value ? Number(dealSel.value) : null,
+        };
+        try {
+          if (row) await api('/api/finance/transactions/' + row.id, { method: 'PATCH', body: payload });
+          else await api('/api/finance/transactions', { method: 'POST', body: payload });
+          close();
+          toast('Сохранено');
+          onSaved();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      m.appendChild(btn);
+    });
+  }
+
+  async function renderFinanceTab(body) {
+    body.innerHTML = '';
+    const f = state.finance;
+
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+
+    const preset = document.createElement('select');
+    preset.innerHTML = `
+      <option value="today">Сегодня</option>
+      <option value="week">7 дней</option>
+      <option value="month">Месяц</option>
+      <option value="year">Год</option>
+      <option value="all">Всё время</option>
+      <option value="custom">Свой период</option>`;
+    const iso = (d) => d.toISOString().slice(0, 10);
+    const applyPreset = (v) => {
+      const now = new Date();
+      f.preset = v;
+      if (v === 'today') { f.from = iso(now); f.to = iso(now); }
+      else if (v === 'week') { f.from = iso(new Date(Date.now() - 6 * 86400000)); f.to = iso(now); }
+      else if (v === 'month') { f.from = iso(new Date(Date.now() - 29 * 86400000)); f.to = iso(now); }
+      else if (v === 'year') { f.from = iso(new Date(Date.now() - 364 * 86400000)); f.to = iso(now); }
+      else if (v === 'all') { f.from = ''; f.to = ''; }
+    };
+    if (!f.from && !f.to && f.preset === 'month') applyPreset('month');
+    preset.value = f.preset;
+
+    const dateFrom = document.createElement('input');
+    dateFrom.type = 'date'; dateFrom.value = f.from; dateFrom.title = 'С даты';
+    const dateTo = document.createElement('input');
+    dateTo.type = 'date'; dateTo.value = f.to; dateTo.title = 'По дату';
+
+    const typeSel = makeSelect([
+      ['', 'Приход и расход'], ['income', 'Только приход'], ['expense', 'Только расход'],
+    ], f.type);
+
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'toolbar__search';
+    search.placeholder = 'Поиск: категория, комментарий, проект…';
+    search.value = f.q;
+
+    const addBtn = document.createElement('button');
+    addBtn.className = 'btn btn--primary';
+    addBtn.textContent = '+ Операция';
+    const csvBtn = document.createElement('button');
+    csvBtn.className = 'btn btn--ghost';
+    csvBtn.textContent = 'CSV';
+
+    bar.append(preset, dateFrom, dateTo, typeSel, search, addBtn, csvBtn);
+    body.appendChild(bar);
+
+    const cards = document.createElement('div');
+    const tableCard = document.createElement('div');
+    tableCard.className = 'card';
+    const catCard = document.createElement('div');
+    catCard.className = 'card';
+    body.append(cards, tableCard, catCard);
+
+    const refresh = () => draw();
+    addBtn.addEventListener('click', () => openFinanceModal(null, refresh));
+    csvBtn.addEventListener('click', () => {
+      const qs = new URLSearchParams();
+      if (f.from) qs.set('from', f.from);
+      if (f.to) qs.set('to', f.to);
+      if (f.type) qs.set('type', f.type);
+      if (f.q) qs.set('q', f.q);
+      downloadCsv('/api/finance/export.csv?' + qs, 'jetlab-finance.csv');
+    });
+    preset.addEventListener('change', () => {
+      applyPreset(preset.value);
+      dateFrom.value = f.from;
+      dateTo.value = f.to;
+      draw();
+    });
+    dateFrom.addEventListener('change', () => { f.from = dateFrom.value; f.preset = 'custom'; preset.value = 'custom'; draw(); });
+    dateTo.addEventListener('change', () => { f.to = dateTo.value; f.preset = 'custom'; preset.value = 'custom'; draw(); });
+    typeSel.addEventListener('change', () => { f.type = typeSel.value; draw(); });
+    search.addEventListener('input', debounce(() => { f.q = search.value.trim(); draw(); }, 300));
+
+    async function draw() {
+      const qs = new URLSearchParams();
+      if (f.from) qs.set('from', f.from);
+      if (f.to) qs.set('to', f.to);
+      if (f.type) qs.set('type', f.type);
+      if (f.q) qs.set('q', f.q);
+      let data;
+      try { data = await api('/api/finance/transactions?' + qs); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); return; }
+      state.financeCats = data.categories;
+
+      const totals = data.totals;
+      cards.className = 'stat-cards stat-cards--4';
+      cards.innerHTML = '';
+      cards.append(
+        statCard('Приход', fmtMoney(totals.income), 'за период', 'var(--ok)'),
+        statCard('Расход', fmtMoney(totals.expense), 'за период', 'var(--red)'),
+        statCard('Прибыль', fmtMoney(totals.profit), 'приход − расход', totals.profit >= 0 ? 'var(--yellow)' : 'var(--red)'),
+        statCard('Операций', String(totals.by_category.reduce((s, c) => s + c.cnt, 0)), 'записей за период', 'var(--blue)'),
+      );
+
+      tableCard.innerHTML = '<div class="card__title">Операции</div>';
+      if (!data.rows.length) {
+        tableCard.appendChild(noteEl('Операций за период нет. Нажмите «+ Операция», чтобы записать приход или расход.'));
+      } else {
+        const wrap = document.createElement('div');
+        wrap.className = 'table-wrap';
+        const tbl = document.createElement('table');
+        tbl.className = 'table';
+        tbl.innerHTML = '<thead><tr><th>Дата</th><th>Тип</th><th>Категория</th><th>Сумма</th><th>Комментарий</th><th>Связь</th><th>Кто</th><th></th></tr></thead><tbody></tbody>';
+        const tb = tbl.querySelector('tbody');
+        data.rows.forEach((r) => {
+          const tr = document.createElement('tr');
+          const linked = r.project_title ? 'Проект: ' + r.project_title : (r.deal_title ? 'Сделка: ' + r.deal_title : '—');
+          tr.innerHTML = `
+            <td class="table__mono"></td>
+            <td></td>
+            <td class="table__main"></td>
+            <td class="table__mono"></td>
+            <td class="table__muted"></td>
+            <td class="table__muted"></td>
+            <td class="table__muted"></td>
+            <td class="row-actions"></td>`;
+          tr.children[0].textContent = r.date;
+          tr.children[1].appendChild(pillEl(r.type === 'income' ? 'Приход' : 'Расход', r.type === 'income' ? 'pill--in' : 'pill--out'));
+          tr.children[2].textContent = r.category || '—';
+          const amt = tr.children[3];
+          amt.textContent = (r.type === 'income' ? '+' : '−') + fmtMoney(r.amount);
+          amt.classList.add(r.type === 'income' ? 'money-in' : 'money-out');
+          tr.children[4].textContent = r.comment || '—';
+          tr.children[5].textContent = linked;
+          tr.children[6].textContent = r.created_by_name || '—';
+          const acts = tr.children[7];
+          const edit = document.createElement('button');
+          edit.className = 'btn btn--ghost btn--sm';
+          edit.textContent = 'Изменить';
+          edit.addEventListener('click', () => openFinanceModal(r, refresh));
+          acts.appendChild(edit);
+          if (isAdmin()) {
+            const del = document.createElement('button');
+            del.className = 'btn btn--danger btn--sm';
+            del.textContent = 'Удалить';
+            del.addEventListener('click', async () => {
+              if (!confirm('Удалить операцию «' + (r.category || 'без категории') + '» на ' + fmtMoney(r.amount) + '?')) return;
+              try { await api('/api/finance/transactions/' + r.id, { method: 'DELETE' }); toast('Удалено'); refresh(); }
+              catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+            });
+            acts.appendChild(del);
+          }
+          tb.appendChild(tr);
+        });
+        wrap.appendChild(tbl);
+        tableCard.appendChild(wrap);
+      }
+
+      // разбивка по категориям
+      catCard.innerHTML = '<div class="card__title">По категориям за период</div>';
+      const cols = document.createElement('div');
+      cols.className = 'grid-2';
+      const renderCol = (type, title, cls) => {
+        const col = document.createElement('div');
+        const h = document.createElement('div');
+        h.className = 'cat-head ' + cls;
+        h.textContent = title;
+        col.appendChild(h);
+        const list = totals.by_category.filter((c) => c.type === type);
+        if (!list.length) {
+          col.appendChild(noteEl('нет записей'));
+          return col;
+        }
+        list.forEach((c) => {
+          const row = document.createElement('div');
+          row.className = 'cat-row';
+          row.innerHTML = '<span class="cat-row__name"></span><span class="cat-row__sum"></span>';
+          row.querySelector('.cat-row__name').textContent = `${c.category || 'Без категории'} · ${c.cnt}`;
+          const sum = row.querySelector('.cat-row__sum');
+          sum.textContent = fmtMoney(c.total);
+          sum.classList.add(type === 'income' ? 'money-in' : 'money-out');
+          col.appendChild(row);
+        });
+        return col;
+      };
+      cols.append(renderCol('income', 'Приходы', 'cat-head--in'), renderCol('expense', 'Расходы', 'cat-head--out'));
+      catCard.appendChild(cols);
+    }
+
+    await draw();
+  }
+
+  /* --------------------- МОНТАЖНЫЕ ПРОЕКТЫ --------------------- */
+
+  function openProjectModal(row, onSaved) {
+    openModal(row ? 'Редактирование проекта' : 'Новый монтажный проект', async (m, close) => {
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+
+      const titleF = modalField(grid, 'Название *');
+      const titleInp = document.createElement('input');
+      titleInp.placeholder = 'Например: Видеонаблюдение склада';
+      titleInp.value = row ? row.title : '';
+      titleF.appendChild(titleInp);
+
+      const kindF = modalField(grid, 'Тип объекта');
+      const kindSel = makeSelect(INSTALL_KINDS.map((k) => [k.id, k.name]), row ? row.kind : 'video');
+      kindF.appendChild(kindSel);
+
+      const clientF = modalField(grid, 'Клиент');
+      const clientSel = document.createElement('select');
+      clientF.appendChild(clientSel);
+      await loadClientsForSelect(clientSel, '— без клиента —');
+      if (row && row.client_id) clientSel.value = String(row.client_id);
+
+      const addrF = modalField(grid, 'Адрес объекта');
+      const addrInp = document.createElement('input');
+      addrInp.placeholder = 'город, улица, дом';
+      addrInp.value = row ? row.address : '';
+      addrF.appendChild(addrInp);
+
+      const stF = modalField(grid, 'Статус');
+      const stSel = makeSelect(INSTALL_STATUSES.map((s) => [s.id, s.name]), row ? row.status : 'plan');
+      stF.appendChild(stSel);
+
+      const startF = modalField(grid, 'Начало');
+      const startInp = document.createElement('input');
+      startInp.type = 'date';
+      startInp.value = row && row.start_date ? row.start_date : '';
+      startF.appendChild(startInp);
+
+      const endF = modalField(grid, 'Сдача (план)');
+      const endInp = document.createElement('input');
+      endInp.type = 'date';
+      endInp.value = row && row.end_date ? row.end_date : '';
+      endF.appendChild(endInp);
+
+      const comF = modalField(grid, 'Комментарий');
+      const comInp = document.createElement('input');
+      comInp.placeholder = 'необязательно';
+      comInp.value = row ? row.comment : '';
+      comF.appendChild(comInp);
+
+      m.appendChild(grid);
+
+      const btn = document.createElement('button');
+      btn.className = 'btn btn--primary';
+      btn.textContent = 'Сохранить';
+      btn.addEventListener('click', async () => {
+        const payload = {
+          title: titleInp.value.trim(),
+          kind: kindSel.value,
+          client_id: clientSel.value ? Number(clientSel.value) : null,
+          address: addrInp.value.trim(),
+          status: stSel.value,
+          start_date: startInp.value || null,
+          end_date: endInp.value || null,
+          comment: comInp.value.trim(),
+        };
+        if (payload.title.length < 2) return toast('Укажите название проекта', true);
+        try {
+          if (row) await api('/api/install/projects/' + row.id, { method: 'PATCH', body: payload });
+          else await api('/api/install/projects', { method: 'POST', body: payload });
+          close();
+          toast('Сохранено');
+          onSaved();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      m.appendChild(btn);
+    });
+  }
+
+  async function renderInstallTab(body) {
+    if (state.installOpenId) { await renderInstallProject(body, state.installOpenId); return; }
+    body.innerHTML = '';
+    const filt = state.installFilter;
+
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+    const statusSel = makeSelect([
+      ['', 'Все статусы'], ...INSTALL_STATUSES.map((s) => [s.id, s.name]),
+    ], filt.status);
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'toolbar__search';
+    search.placeholder = 'Поиск: название, адрес, клиент…';
+    search.value = filt.q;
+    const newBtn = document.createElement('button');
+    newBtn.className = 'btn btn--primary';
+    newBtn.textContent = '+ Новый проект';
+    bar.append(statusSel, search, newBtn);
+    body.appendChild(bar);
+
+    const cards = document.createElement('div');
+    cards.className = 'stat-cards';
+    const listCard = document.createElement('div');
+    listCard.className = 'card';
+    body.append(cards, listCard);
+
+    statusSel.addEventListener('change', () => { filt.status = statusSel.value; draw(); });
+    search.addEventListener('input', debounce(() => { filt.q = search.value.trim(); draw(); }, 300));
+    newBtn.addEventListener('click', () => openProjectModal(null, () => draw()));
+
+    async function draw() {
+      const qs = new URLSearchParams();
+      if (filt.status) qs.set('status', filt.status);
+      if (filt.q) qs.set('q', filt.q);
+      let rows;
+      try { rows = await api('/api/install/projects?' + qs); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); return; }
+
+      const cnt = (s) => rows.filter((r) => r.status === s).length;
+      const workRows = rows.filter((r) => r.status === 'work');
+      const sum = (list, key) => list.reduce((s, r) => s + (r[key] || 0), 0);
+      cards.innerHTML = '';
+      cards.append(
+        statCard('Планируется', String(cnt('plan')), 'объектов', 'var(--blue)'),
+        statCard('В работе', String(cnt('work')), fmtMoney(sum(workRows, 'total_client')) + ' в сметах', 'var(--yellow)'),
+        statCard('Сдано', String(cnt('done')), 'объектов', 'var(--ok)'),
+        statCard('Смета в работе', fmtMoney(sum(workRows, 'total_client')), 'сумма для клиентов', 'var(--white)'),
+        statCard('Прибыль в работе', fmtMoney(sum(workRows, 'total_profit')), 'смета − закупка', 'var(--red)'),
+      );
+
+      listCard.innerHTML = '<div class="card__title">Монтажные проекты</div>';
+      if (!rows.length) {
+        listCard.appendChild(noteEl('Проектов нет. Нажмите «+ Новый проект», чтобы создать объект (видеонаблюдение или электромонтаж) и собрать смету.'));
+        return;
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'table';
+      tbl.innerHTML = '<thead><tr><th>Проект</th><th>Клиент</th><th>Адрес</th><th>Статус</th><th>Смета</th><th>Расход</th><th>Прибыль</th><th>Обновлён</th></tr></thead><tbody></tbody>';
+      const tb = tbl.querySelector('tbody');
+      rows.forEach((r) => {
+        const tr = document.createElement('tr');
+        tr.title = 'Открыть проект и смету';
+        const nameTd = document.createElement('td');
+        const strong = document.createElement('div');
+        strong.className = 'table__main';
+        strong.textContent = r.title;
+        nameTd.appendChild(strong);
+        nameTd.appendChild(pillEl(KIND_NAME[r.kind] || r.kind, 'pill--kind-' + r.kind));
+        tr.appendChild(nameTd);
+
+        const clientTd = document.createElement('td');
+        clientTd.className = 'table__muted';
+        clientTd.textContent = r.client_name || '—';
+        tr.appendChild(clientTd);
+
+        const addrTd = document.createElement('td');
+        addrTd.className = 'table__muted';
+        addrTd.textContent = r.address || '—';
+        tr.appendChild(addrTd);
+
+        const stTd = document.createElement('td');
+        const meta = STATUS_META[r.status] || { name: r.status, color: '#8a8a92' };
+        stTd.appendChild(pillEl(meta.name, 'pill--status-' + r.status));
+        tr.appendChild(stTd);
+
+        const client = document.createElement('td');
+        client.className = 'table__mono';
+        client.textContent = fmtMoney(r.total_client);
+        tr.appendChild(client);
+
+        const cost = document.createElement('td');
+        cost.className = 'table__mono table__muted';
+        cost.textContent = fmtMoney(r.total_cost);
+        tr.appendChild(cost);
+
+        const profit = document.createElement('td');
+        profit.className = 'table__mono ' + (r.total_profit >= 0 ? 'money-in' : 'money-out');
+        profit.textContent = fmtMoney(r.total_profit);
+        tr.appendChild(profit);
+
+        const upd = document.createElement('td');
+        upd.className = 'table__muted';
+        upd.textContent = fmtDate(r.updated_at);
+        tr.appendChild(upd);
+
+        tr.addEventListener('click', () => { state.installOpenId = r.id; renderTab('install'); });
+        tb.appendChild(tr);
+      });
+      wrap.appendChild(tbl);
+      listCard.appendChild(wrap);
+    }
+
+    await draw();
+  }
+
+  /* ------------- карточка проекта: смета и итоги ------------- */
+
+  async function renderInstallProject(body, id) {
+    body.innerHTML = '<p class="empty-note">Загрузка…</p>';
+    let p;
+    try {
+      p = await api('/api/install/projects/' + id);
+    } catch (e) {
+      state.installOpenId = null;
+      if (e.message !== 'unauthorized') toast('Проект не найден', true);
+      return renderInstallTab(body);
+    }
+    body.innerHTML = '';
+    const refresh = () => renderTab('install');
+
+    /* — шапка — */
+    const head = document.createElement('div');
+    head.className = 'card';
+    const back = document.createElement('button');
+    back.className = 'btn btn--ghost btn--sm';
+    back.textContent = '← Все проекты';
+    back.addEventListener('click', () => { state.installOpenId = null; renderTab('install'); });
+    head.appendChild(back);
+
+    const top = document.createElement('div');
+    top.className = 'install-head__top';
+    const h = document.createElement('h2');
+    h.className = 'install-head__title';
+    h.textContent = p.title;
+    top.appendChild(h);
+    top.appendChild(pillEl(KIND_NAME[p.kind] || p.kind, 'pill--kind-' + p.kind));
+    const stMeta = STATUS_META[p.status] || { name: p.status };
+    top.appendChild(pillEl(stMeta.name, 'pill--status-' + p.status));
+    head.appendChild(top);
+
+    const meta = document.createElement('div');
+    meta.className = 'install-head__meta';
+    const metaItem = (label, val) => {
+      const d = document.createElement('div');
+      d.innerHTML = '<span class="install-head__label"></span><span class="install-head__value"></span>';
+      d.querySelector('.install-head__label').textContent = label;
+      d.querySelector('.install-head__value').textContent = val || '—';
+      return d;
+    };
+    meta.append(
+      metaItem('Заказчик', p.client_name ? p.client_name + (p.client_phone ? ' · ' + p.client_phone : '') : ''),
+      metaItem('Адрес', p.address),
+      metaItem('Сроки', [p.start_date, p.end_date].filter(Boolean).join(' → ')),
+      metaItem('Ответственный', p.created_by_name),
+      metaItem('Комментарий', p.comment),
+    );
+    head.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    const stSel = makeSelect(INSTALL_STATUSES.map((s) => [s.id, s.name]), p.status);
+    stSel.title = 'Сменить статус';
+    stSel.addEventListener('change', async () => {
+      try { await api('/api/install/projects/' + p.id, { method: 'PATCH', body: { status: stSel.value } }); toast('Статус обновлён'); refresh(); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    });
+    const editBtn = document.createElement('button');
+    editBtn.className = 'btn btn--ghost btn--sm';
+    editBtn.textContent = '✎ Редактировать';
+    editBtn.addEventListener('click', () => openProjectModal(p, refresh));
+    const csvBtn = document.createElement('button');
+    csvBtn.className = 'btn btn--ghost btn--sm';
+    csvBtn.textContent = 'Скачать смету CSV';
+    csvBtn.addEventListener('click', () => downloadCsv(`/api/install/projects/${p.id}/export.csv`, `smeta-${p.id}.csv`));
+
+    const incomeBtn = document.createElement('button');
+    incomeBtn.className = 'btn btn--primary btn--sm';
+    incomeBtn.textContent = '＋ Приход по смете (' + fmtMoney(p.totals.total_client) + ')';
+    incomeBtn.addEventListener('click', async () => {
+      if (!p.totals.total_client) return toast('Смета пуста — добавьте позиции', true);
+      try {
+        await api('/api/finance/transactions', { method: 'POST', body: {
+          type: 'income', category: 'Монтаж', amount: p.totals.total_client, date: isoToday(),
+          project_id: p.id, comment: 'Приход по смете: ' + p.title,
+        }});
+        toast('Приход записан в бухгалтерию');
+        refresh();
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    });
+    const expenseBtn = document.createElement('button');
+    expenseBtn.className = 'btn btn--ghost btn--sm';
+    expenseBtn.textContent = '－ Расход по смете (' + fmtMoney(p.totals.total_cost) + ')';
+    expenseBtn.addEventListener('click', async () => {
+      if (!p.totals.total_cost) return toast('Закупка по смете нулевая', true);
+      try {
+        await api('/api/finance/transactions', { method: 'POST', body: {
+          type: 'expense', category: 'Запчасти и материалы', amount: p.totals.total_cost, date: isoToday(),
+          project_id: p.id, comment: 'Закупка по смете: ' + p.title,
+        }});
+        toast('Расход записан в бухгалтерию');
+        refresh();
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    });
+    actions.append(stSel, editBtn, csvBtn, incomeBtn, expenseBtn);
+    if (isAdmin()) {
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn btn--danger btn--sm';
+      delBtn.textContent = '🗑 Удалить проект';
+      delBtn.addEventListener('click', async () => {
+        if (!confirm('Удалить проект «' + p.title + '» со всеми позициями сметы?')) return;
+        try {
+          await api('/api/install/projects/' + p.id, { method: 'DELETE' });
+          toast('Проект удалён');
+          state.installOpenId = null;
+          renderTab('install');
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      actions.appendChild(delBtn);
+    }
+    head.appendChild(actions);
+    body.appendChild(head);
+
+    /* — итоги — */
+    const cards = document.createElement('div');
+    cards.className = 'stat-cards';
+    cards.append(
+      statCard('Смета для клиента', fmtMoney(p.totals.total_client), 'материалы + работы', 'var(--yellow)'),
+      statCard('Наш расход', fmtMoney(p.totals.total_cost), 'закупка по позициям', 'var(--red)'),
+      statCard('Работы', fmtMoney(p.totals.total_work), 'стоимость монтажа', 'var(--blue)'),
+      statCard('Прибыль', fmtMoney(p.totals.total_profit), 'смета − закупка', p.totals.total_profit >= 0 ? 'var(--ok)' : 'var(--red)'),
+      statCard('Позиций', String(p.totals.items_count), 'в смете', 'var(--white)'),
+    );
+    body.appendChild(cards);
+
+    /* — смета — */
+    const estCard = document.createElement('div');
+    estCard.className = 'card';
+    const estTitle = document.createElement('div');
+    estTitle.className = 'card__title';
+    estTitle.textContent = 'Смета';
+    const addPos = document.createElement('button');
+    addPos.className = 'btn btn--primary btn--sm';
+    addPos.textContent = '+ Позиция';
+    addPos.style.float = 'right';
+    addPos.addEventListener('click', () => openItemModal(p, refresh));
+    estTitle.appendChild(addPos);
+    estCard.appendChild(estTitle);
+    drawEstimate(estCard, p, refresh);
+    body.appendChild(estCard);
+
+    /* — движения по бухгалтерии — */
+    const trCard = document.createElement('div');
+    trCard.className = 'card';
+    trCard.innerHTML = '<div class="card__title">Движения по бухгалтерии</div>';
+    if (!p.transactions.length) {
+      trCard.appendChild(noteEl('Операций по проекту нет. Кнопки «Приход/Расход по смете» выше перенесут итоги сметы в бухгалтерию.'));
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'table';
+      tbl.innerHTML = '<thead><tr><th>Дата</th><th>Тип</th><th>Категория</th><th>Сумма</th><th>Комментарий</th></tr></thead><tbody></tbody>';
+      const tb = tbl.querySelector('tbody');
+      p.transactions.forEach((t) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td class="table__mono"></td><td></td><td class="table__main"></td><td class="table__mono"></td><td class="table__muted"></td>';
+        tr.children[0].textContent = t.date;
+        tr.children[1].appendChild(pillEl(t.type === 'income' ? 'Приход' : 'Расход', t.type === 'income' ? 'pill--in' : 'pill--out'));
+        tr.children[2].textContent = t.category || '—';
+        const amt = tr.children[3];
+        amt.textContent = (t.type === 'income' ? '+' : '−') + fmtMoney(t.amount);
+        amt.classList.add(t.type === 'income' ? 'money-in' : 'money-out');
+        tr.children[4].textContent = t.comment || '—';
+        tb.appendChild(tr);
+      });
+      wrap.appendChild(tbl);
+      trCard.appendChild(wrap);
+    }
+    body.appendChild(trCard);
+  }
+
+  /** Таблица сметы: секции, редактирование цен на месте, итоги. */
+  function drawEstimate(card, p, refresh) {
+    const items = p.items || [];
+    const secList = document.createElement('datalist');
+    secList.id = 'instSections';
+    const sections = [...new Set(items.map((i) => i.section).filter(Boolean))];
+    sections.forEach((s) => {
+      const o = document.createElement('option');
+      o.value = s;
+      secList.appendChild(o);
+    });
+    card.appendChild(secList);
+
+    if (!items.length) {
+      card.appendChild(noteEl('Смета пуста. Нажмите «+ Позиция» — можно выбрать типовую позицию из справочника или вписать свою.'));
+      return;
+    }
+
+    // группировка по секциям (порядок первого появления)
+    const groups = new Map();
+    items.forEach((it) => {
+      const key = it.section || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(it);
+    });
+
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    const tbl = document.createElement('table');
+    tbl.className = 'table est';
+    tbl.innerHTML = `<thead><tr>
+      <th>Раздел</th><th>Наименование</th><th>Ед.</th><th>Кол-во</th>
+      <th>Закупка</th><th>Продажа</th><th>Работа</th><th>Итого клиенту</th><th></th>
+    </tr></thead><tbody></tbody><tfoot></tfoot>`;
+    const tb = tbl.querySelector('tbody');
+
+    const patchItem = async (it, field, value) => {
+      try {
+        await api('/api/install/items/' + it.id, { method: 'PATCH', body: { [field]: value } });
+        refresh();
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); refresh(); }
+    };
+
+    const mkInput = (cls, value, type) => {
+      const inp = document.createElement('input');
+      inp.className = 'cell-in' + (cls ? ' ' + cls : '');
+      if (type) inp.type = type;
+      inp.value = value;
+      return inp;
+    };
+
+    groups.forEach((list, section) => {
+      // строка-заголовок секции
+      const secCost = list.reduce((s, it) => s + it.qty * it.price_cost, 0);
+      const secClient = list.reduce((s, it) => s + it.qty * (it.price_sell + it.price_work), 0);
+      const secTr = document.createElement('tr');
+      secTr.className = 'est-section';
+      secTr.innerHTML = '<td colspan="5"></td><td colspan="3" class="est-sec-sum"></td><td></td>';
+      secTr.children[0].textContent = section || 'Без раздела';
+      secTr.children[1].textContent = `закупка ${fmtMoney(secCost)} · клиент ${fmtMoney(secClient)}`;
+      tb.appendChild(secTr);
+
+      list.forEach((it) => {
+        const tr = document.createElement('tr');
+
+        const secInp = mkInput('cell-in--sect', it.section);
+        secInp.setAttribute('list', 'instSections');
+        secInp.title = 'Раздел (сгруппирует позиции)';
+        secInp.addEventListener('change', () => patchItem(it, 'section', secInp.value.trim()));
+        tr.appendChild(wrapCell(secInp));
+
+        const nameInp = mkInput('cell-in--name', it.name);
+        nameInp.addEventListener('change', () => patchItem(it, 'name', nameInp.value.trim()));
+        tr.appendChild(wrapCell(nameInp));
+
+        const unitInp = mkInput('cell-in--unit', it.unit);
+        unitInp.addEventListener('change', () => patchItem(it, 'unit', unitInp.value.trim() || 'шт'));
+        tr.appendChild(wrapCell(unitInp));
+
+        const qtyInp = mkInput('cell-in--num', it.qty, 'number');
+        qtyInp.min = '0'; qtyInp.step = 'any';
+        qtyInp.addEventListener('change', () => patchItem(it, 'qty', Number(qtyInp.value)));
+        tr.appendChild(wrapCell(qtyInp));
+
+        const costInp = mkInput('cell-in--num', it.price_cost, 'number');
+        costInp.min = '0'; costInp.step = '1';
+        costInp.title = 'Закупочная цена (наш расход)';
+        costInp.addEventListener('change', () => patchItem(it, 'price_cost', Math.round(Number(costInp.value))));
+        tr.appendChild(wrapCell(costInp));
+
+        const sellInp = mkInput('cell-in--num', it.price_sell, 'number');
+        sellInp.min = '0'; sellInp.step = '1';
+        sellInp.title = 'Продажная цена материалов';
+        sellInp.addEventListener('change', () => patchItem(it, 'price_sell', Math.round(Number(sellInp.value))));
+        tr.appendChild(wrapCell(sellInp));
+
+        const workInp = mkInput('cell-in--num', it.price_work, 'number');
+        workInp.min = '0'; workInp.step = '1';
+        workInp.title = 'Стоимость работ за единицу';
+        workInp.addEventListener('change', () => patchItem(it, 'price_work', Math.round(Number(workInp.value))));
+        tr.appendChild(wrapCell(workInp));
+
+        const totalTd = document.createElement('td');
+        totalTd.className = 'est-total';
+        totalTd.textContent = fmtMoney(it.qty * (it.price_sell + it.price_work));
+        tr.appendChild(totalTd);
+
+        const delTd = document.createElement('td');
+        const del = document.createElement('button');
+        del.className = 'icon-btn';
+        del.textContent = '✕';
+        del.title = 'Удалить позицию';
+        del.addEventListener('click', async () => {
+          if (!confirm('Удалить позицию «' + it.name + '»?')) return;
+          try { await api('/api/install/items/' + it.id, { method: 'DELETE' }); refresh(); }
+          catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        delTd.appendChild(del);
+        tr.appendChild(delTd);
+
+        tb.appendChild(tr);
+      });
+    });
+
+    const tf = tbl.querySelector('tfoot');
+    const ftr = document.createElement('tr');
+    ftr.className = 'est-foot';
+    ftr.innerHTML = `<td colspan="7">ИТОГО · ${p.totals.items_count} поз. · закупка ${fmtMoney(p.totals.total_cost)} · прибыль ${fmtMoney(p.totals.total_profit)}</td>
+      <td class="est-total">${fmtMoney(p.totals.total_client)}</td><td></td>`;
+    tf.appendChild(ftr);
+
+    wrap.appendChild(tbl);
+    card.appendChild(wrap);
+  }
+
+  function wrapCell(el) {
+    const td = document.createElement('td');
+    td.appendChild(el);
+    return td;
+  }
+
+  function openItemModal(project, onSaved) {
+    openModal('Новая позиция сметы', async (m, close) => {
+      // справочник (лениво)
+      if (!state.catalogCache) {
+        try { state.catalogCache = await api('/api/install/catalog'); } catch { state.catalogCache = []; }
+      }
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+
+      const fromF = modalField(grid, 'Из справочника');
+      const fromSel = document.createElement('select');
+      fromSel.innerHTML = '<option value="">— своя позиция —</option>';
+      const bySection = new Map();
+      state.catalogCache.forEach((c) => {
+        if (!bySection.has(c.section)) bySection.set(c.section, []);
+        bySection.get(c.section).push(c);
+      });
+      bySection.forEach((list, section) => {
+        const og = document.createElement('optgroup');
+        og.label = section || 'Прочее';
+        list.forEach((c) => {
+          const o = document.createElement('option');
+          o.value = c.id;
+          const price = c.kind === 'work' ? c.price_work : (c.price_sell || c.price_cost);
+          o.textContent = c.name + (price ? ` (${price} ₽)` : '');
+          og.appendChild(o);
+        });
+        fromSel.appendChild(og);
+      });
+      fromF.appendChild(fromSel);
+
+      const nameF = modalField(grid, 'Наименование *');
+      const nameInp = document.createElement('input');
+      nameInp.placeholder = 'например, Монтаж камеры';
+      nameF.appendChild(nameInp);
+
+      const secF = modalField(grid, 'Раздел');
+      const secInp = document.createElement('input');
+      secInp.setAttribute('list', 'instSections');
+      secInp.placeholder = 'например, Работы';
+      secF.appendChild(secInp);
+
+      const unitF = modalField(grid, 'Единица');
+      const unitInp = document.createElement('input');
+      unitInp.value = 'шт';
+      unitF.appendChild(unitInp);
+
+      const qtyF = modalField(grid, 'Количество');
+      const qtyInp = document.createElement('input');
+      qtyInp.type = 'number'; qtyInp.min = '0'; qtyInp.step = 'any'; qtyInp.value = '1';
+      qtyF.appendChild(qtyInp);
+
+      const costF = modalField(grid, 'Закупка, ₽');
+      const costInp = document.createElement('input');
+      costInp.type = 'number'; costInp.min = '0'; costInp.step = '1'; costInp.value = '0';
+      costInp.title = 'Наш расход за единицу';
+      costF.appendChild(costInp);
+
+      const sellF = modalField(grid, 'Продажа материалов, ₽');
+      const sellInp = document.createElement('input');
+      sellInp.type = 'number'; sellInp.min = '0'; sellInp.step = '1'; sellInp.value = '0';
+      sellInp.title = 'Цена материалов для клиента за единицу';
+      sellF.appendChild(sellInp);
+
+      const workF = modalField(grid, 'Работа, ₽');
+      const workInp = document.createElement('input');
+      workInp.type = 'number'; workInp.min = '0'; workInp.step = '1'; workInp.value = '0';
+      workInp.title = 'Стоимость работ за единицу';
+      workF.appendChild(workInp);
+
+      fromSel.addEventListener('change', () => {
+        const c = state.catalogCache.find((x) => String(x.id) === fromSel.value);
+        if (!c) return;
+        nameInp.value = c.name;
+        secInp.value = c.section;
+        unitInp.value = c.unit;
+        costInp.value = c.price_cost;
+        sellInp.value = c.price_sell;
+        workInp.value = c.price_work;
+      });
+
+      m.appendChild(grid);
+
+      const btn = document.createElement('button');
+      btn.className = 'btn btn--primary';
+      btn.textContent = 'Добавить в смету';
+      btn.addEventListener('click', async () => {
+        const payload = {
+          name: nameInp.value.trim(),
+          section: secInp.value.trim(),
+          unit: unitInp.value.trim() || 'шт',
+          qty: Number(qtyInp.value),
+          price_cost: Math.round(Number(costInp.value)),
+          price_sell: Math.round(Number(sellInp.value)),
+          price_work: Math.round(Number(workInp.value)),
+        };
+        if (!payload.name) return toast('Укажите наименование', true);
+        if (!(payload.qty > 0)) return toast('Количество должно быть больше нуля', true);
+        try {
+          await api(`/api/install/projects/${project.id}/items`, { method: 'POST', body: payload });
+          close();
+          toast('Позиция добавлена');
+          onSaved();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      m.appendChild(btn);
+    });
+  }
+
+  /* ---------------------- СПРАВОЧНИК СМЕТ ---------------------- */
+
+  function openCatalogModal(row, onSaved) {
+    openModal(row ? 'Позиция справочника' : 'Новая позиция справочника', (m, close) => {
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+
+      const kindF = modalField(grid, 'Тип');
+      const kindSel = makeSelect([['material', 'Материал (закупка/продажа)'], ['work', 'Работа (цена за единицу)']], row ? row.kind : 'material');
+      kindF.appendChild(kindSel);
+
+      const secF = modalField(grid, 'Раздел');
+      const secInp = document.createElement('input');
+      secInp.placeholder = 'например, Электромонтаж — работы';
+      secInp.value = row ? row.section : '';
+      secF.appendChild(secInp);
+
+      const nameF = modalField(grid, 'Наименование *');
+      const nameInp = document.createElement('input');
+      nameInp.value = row ? row.name : '';
+      nameF.appendChild(nameInp);
+
+      const unitF = modalField(grid, 'Единица');
+      const unitInp = document.createElement('input');
+      unitInp.value = row ? row.unit : 'шт';
+      unitF.appendChild(unitInp);
+
+      const costF = modalField(grid, 'Закупка, ₽');
+      const costInp = document.createElement('input');
+      costInp.type = 'number'; costInp.min = '0'; costInp.step = '1';
+      costInp.value = row ? row.price_cost : 0;
+      costF.appendChild(costInp);
+
+      const sellF = modalField(grid, 'Продажа, ₽');
+      const sellInp = document.createElement('input');
+      sellInp.type = 'number'; sellInp.min = '0'; sellInp.step = '1';
+      sellInp.value = row ? row.price_sell : 0;
+      sellF.appendChild(sellInp);
+
+      const workF = modalField(grid, 'Работа, ₽');
+      const workInp = document.createElement('input');
+      workInp.type = 'number'; workInp.min = '0'; workInp.step = '1';
+      workInp.value = row ? row.price_work : 0;
+      workF.appendChild(workInp);
+
+      m.appendChild(grid);
+
+      const btn = document.createElement('button');
+      btn.className = 'btn btn--primary';
+      btn.textContent = 'Сохранить';
+      btn.addEventListener('click', async () => {
+        const payload = {
+          kind: kindSel.value,
+          section: secInp.value.trim(),
+          name: nameInp.value.trim(),
+          unit: unitInp.value.trim() || 'шт',
+          price_cost: Math.round(Number(costInp.value)),
+          price_sell: Math.round(Number(sellInp.value)),
+          price_work: Math.round(Number(workInp.value)),
+        };
+        if (!payload.name) return toast('Укажите наименование', true);
+        try {
+          if (row) await api('/api/install/catalog/' + row.id, { method: 'PATCH', body: payload });
+          else await api('/api/install/catalog', { method: 'POST', body: payload });
+          state.catalogCache = null; // сбросить кэш
+          close();
+          toast('Сохранено');
+          onSaved();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      m.appendChild(btn);
+    });
+  }
+
+  async function renderCatalogTab(body) {
+    body.innerHTML = '';
+    const filt = state.catalogFilter;
+
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+    const kindSel = makeSelect([
+      ['', 'Все позиции'], ['material', 'Материалы'], ['work', 'Работы'],
+    ], filt.kind);
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'toolbar__search';
+    search.placeholder = 'Поиск по справочнику…';
+    search.value = filt.q;
+    const newBtn = document.createElement('button');
+    newBtn.className = 'btn btn--primary';
+    newBtn.textContent = '+ Позиция';
+    bar.append(kindSel, search, newBtn);
+    body.appendChild(bar);
+
+    const hint = document.createElement('p');
+    hint.className = 'empty-note';
+    hint.textContent = 'Справочник питает конструктор смет: при добавлении позиции в проект выберите нужную строку — цены и единицы подставятся автоматически.';
+    body.appendChild(hint);
+
+    const listCard = document.createElement('div');
+    listCard.className = 'card';
+    body.appendChild(listCard);
+
+    kindSel.addEventListener('change', () => { filt.kind = kindSel.value; draw(); });
+    search.addEventListener('input', debounce(() => { filt.q = search.value.trim(); draw(); }, 300));
+    newBtn.addEventListener('click', () => openCatalogModal(null, () => draw()));
+
+    async function draw() {
+      const qs = new URLSearchParams();
+      if (filt.kind) qs.set('kind', filt.kind);
+      if (filt.q) qs.set('q', filt.q);
+      let rows;
+      try { rows = await api('/api/install/catalog?' + qs); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); return; }
+
+      listCard.innerHTML = '<div class="card__title">Справочник смет</div>';
+      if (!rows.length) {
+        listCard.appendChild(noteEl('Ничего не найдено.'));
+        return;
+      }
+      const groups = new Map();
+      rows.forEach((r) => {
+        const key = r.section || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(r);
+      });
+
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'table';
+      tbl.innerHTML = '<thead><tr><th>Наименование</th><th>Тип</th><th>Ед.</th><th>Закупка</th><th>Продажа</th><th>Работа</th><th></th></tr></thead><tbody></tbody>';
+      const tb = tbl.querySelector('tbody');
+
+      groups.forEach((list, section) => {
+        const secTr = document.createElement('tr');
+        secTr.className = 'est-section';
+        secTr.innerHTML = '<td colspan="7"></td>';
+        secTr.children[0].textContent = section || 'Прочее';
+        tb.appendChild(secTr);
+
+        list.forEach((r) => {
+          const tr = document.createElement('tr');
+          const nameTd = document.createElement('td');
+          nameTd.className = 'table__main';
+          nameTd.textContent = r.name;
+          tr.appendChild(nameTd);
+
+          const kindTd = document.createElement('td');
+          kindTd.appendChild(pillEl(r.kind === 'work' ? 'Работа' : 'Материал', r.kind === 'work' ? 'pill--work' : 'pill--mat'));
+          tr.appendChild(kindTd);
+
+          const unitTd = document.createElement('td');
+          unitTd.className = 'table__muted';
+          unitTd.textContent = r.unit;
+          tr.appendChild(unitTd);
+
+          [['price_cost', 'table__muted'], ['price_sell', ''], ['price_work', '']].forEach(([key, cls]) => {
+            const td = document.createElement('td');
+            td.className = 'table__mono ' + cls;
+            td.textContent = r[key] ? fmtMoney(r[key]) : '—';
+            tr.appendChild(td);
+          });
+
+          const acts = document.createElement('td');
+          acts.className = 'row-actions';
+          const edit = document.createElement('button');
+          edit.className = 'btn btn--ghost btn--sm';
+          edit.textContent = 'Изменить';
+          edit.addEventListener('click', () => openCatalogModal(r, () => draw()));
+          acts.appendChild(edit);
+          if (isAdmin()) {
+            const del = document.createElement('button');
+            del.className = 'btn btn--danger btn--sm';
+            del.textContent = 'Удалить';
+            del.addEventListener('click', async () => {
+              if (!confirm('Удалить «' + r.name + '» из справочника?')) return;
+              try {
+                await api('/api/install/catalog/' + r.id, { method: 'DELETE' });
+                state.catalogCache = null;
+                toast('Удалено');
+                draw();
+              } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+            });
+            acts.appendChild(del);
+          }
+          tr.appendChild(acts);
+          tb.appendChild(tr);
+        });
+      });
+      wrap.appendChild(tbl);
+      listCard.appendChild(wrap);
+    }
+
+    await draw();
   }
 
   /* ---------- вход / выход ---------- */

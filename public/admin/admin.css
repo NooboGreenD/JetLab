@@ -405,13 +405,34 @@ a { color: inherit; text-decoration: none; }
    CRM: дашборд, таблицы, канбан, drawer, модалки
    ============================================================ */
 .sidebar__group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
   font-size: 11px;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: .12em;
   color: #67676e;
   padding: 16px 14px 6px;
+  transition: color .15s;
 }
+.sidebar__group:hover { color: var(--text); }
+.sidebar__group-caret {
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform .15s;
+  flex-shrink: 0;
+}
+.sidebar__group.is-collapsed .sidebar__group-caret { transform: rotate(-90deg); }
 .topbar__user { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; margin-right: 6px; }
 .topbar__user-name { font-size: 13.5px; font-weight: 800; color: var(--white); }
 .topbar__user-role { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
@@ -443,6 +464,7 @@ a { color: inherit; text-decoration: none; }
 .stat-card__value { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; color: var(--white); line-height: 1.1; }
 .stat-card__label { font-size: 13px; font-weight: 700; color: var(--text); margin-top: 6px; }
 .stat-card__sub { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.stat-cards--4 { grid-template-columns: repeat(4, 1fr); }
 
 /* ---------- воронка ---------- */
 .funnel { display: flex; flex-direction: column; gap: 10px; }
@@ -814,3 +836,139 @@ a { color: inherit; text-decoration: none; }
 .th-sort:hover { color: var(--white); }
 .th-sort.is-sorted { color: var(--yellow); }
 .th-sort.is-sorted::after { content: ' ▾'; font-size: 10px; }
+
+/* ================= бухгалтерия · монтаж · сметы ================= */
+
+/* --- пилюли (статусы, типы, виды работ) --- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: .03em;
+  background: rgba(255,255,255,.07);
+  color: var(--text);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.pill--in { background: rgba(61,220,132,.14); color: var(--ok); border-color: rgba(61,220,132,.35); }
+.pill--out { background: rgba(255,120,120,.13); color: #ff9b9b; border-color: rgba(255,120,120,.3); }
+.pill--status-plan { background: rgba(34,211,238,.12); color: #22d3ee; border-color: rgba(34,211,238,.3); }
+.pill--status-work { background: rgba(255,232,0,.12); color: var(--yellow); border-color: rgba(255,232,0,.3); }
+.pill--status-done { background: rgba(61,220,132,.13); color: var(--ok); border-color: rgba(61,220,132,.32); }
+.pill--status-cancelled { background: rgba(147,147,154,.15); color: var(--muted); border-color: rgba(147,147,154,.3); }
+.pill--kind-video { background: rgba(217,70,239,.14); color: #f78cf5; border-color: rgba(217,70,239,.32); }
+.pill--kind-electric { background: rgba(34,211,238,.12); color: #22d3ee; border-color: rgba(34,211,238,.3); }
+.pill--kind-other { background: rgba(255,255,255,.08); color: var(--text); border-color: rgba(255,255,255,.14); }
+.pill--work { background: rgba(34,211,238,.12); color: #22d3ee; border-color: rgba(34,211,238,.3); }
+.pill--mat { background: rgba(255,232,0,.1); color: var(--yellow); border-color: rgba(255,232,0,.28); }
+
+/* --- деньги --- */
+.money-in { color: var(--ok); font-weight: 800; }
+.money-out { color: #ff9b9b; font-weight: 800; }
+
+/* --- разбивка по категориям (бухгалтерия) --- */
+.cat-head {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--muted);
+  margin: 4px 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.cat-head--in { color: var(--ok); }
+.cat-head--out { color: #ff9b9b; }
+.cat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 2px;
+  font-size: 13.5px;
+  border-bottom: 1px dashed #1e1e22;
+}
+.cat-row:last-child { border-bottom: 0; }
+.cat-row__name { color: var(--text); }
+.cat-row__sum { font-weight: 800; white-space: nowrap; }
+
+/* --- шапка карточки проекта --- */
+.install-head__top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0 4px;
+}
+.install-head__title {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--white);
+}
+.install-head__meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 22px;
+  margin: 14px 0 6px;
+}
+.install-head__label {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: #6f6f76;
+}
+.install-head__value { display: block; font-size: 14px; color: var(--text); margin-top: 3px; }
+
+/* --- таблица сметы --- */
+.table.est td { padding: 6px 8px; vertical-align: middle; }
+.table.est th { padding: 8px; }
+.est-section td {
+  background: rgba(255,255,255,.035);
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+  padding-top: 11px;
+  padding-bottom: 9px;
+}
+.est-section .est-sec-sum {
+  text-align: right;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  font-weight: 700;
+}
+.cell-in {
+  width: 100%;
+  background: #0b0b0c;
+  border: 1px solid #2c2c31;
+  border-radius: 6px;
+  color: var(--text);
+  padding: 6px 8px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.cell-in:focus { outline: none; border-color: var(--yellow); }
+.cell-in--sect { min-width: 108px; color: var(--muted); font-size: 12px; }
+.cell-in--name { min-width: 170px; font-weight: 600; color: var(--white); }
+.cell-in--unit { width: 58px; text-align: center; }
+.cell-in--num { width: 78px; text-align: right; }
+.est-total { font-weight: 900; color: var(--yellow); white-space: nowrap; }
+.est-foot td {
+  background: rgba(255,232,0,.06);
+  font-weight: 800;
+  color: var(--text);
+  border-top: 2px solid rgba(255,232,0,.3);
+  padding: 10px 8px;
+  font-size: 13px;
+}
+.est-foot .est-total { color: var(--yellow); font-size: 15px; }
+.table .row-actions { margin-top: 0; gap: 6px; }
+.table .icon-btn { padding: 4px 8px; }

@@ -133,6 +133,40 @@ async function testAdmin() {
     '/api/crm/activities': { body: FIX.activities },
     '/api/crm/users': { body: FIX.users },
     '/api/crm/audit': { body: [{ id: 1, user_id: 1, username: 'admin', action: 'content.save', entity: 'content', entity_id: '', detail: '', created_at: '2026-11-30 10:00:00' }] },
+    '/api/finance/transactions': { body: {
+      rows: [
+        { id: 1, type: 'income', category: 'Монтаж', amount: 23200, date: '2026-11-30', comment: 'Приход по смете', project_title: 'Склад', deal_title: null, created_by_name: 'Администратор' },
+        { id: 2, type: 'expense', category: 'Запчасти и материалы', amount: 14500, date: '2026-11-30', comment: '', project_title: null, deal_title: null, created_by_name: 'Администратор' },
+      ],
+      totals: {
+        income: 23200, expense: 14500, profit: 8700,
+        by_category: [
+          { type: 'income', category: 'Монтаж', total: 23200, cnt: 1 },
+          { type: 'expense', category: 'Запчасти и материалы', total: 14500, cnt: 1 },
+        ],
+      },
+      categories: { income: ['Монтаж'], expense: ['Запчасти и материалы'] },
+    } },
+    // порядок ключей важен: '/projects/1' должен матчиться раньше '/projects'
+    '/api/install/projects/1': { body: {
+      id: 1, title: 'Видеонаблюдение склад', kind: 'video', status: 'work',
+      client_id: 1, client_name: 'Тест Клиент', client_phone: '', address: 'Псков, ул. Складская, 1',
+      start_date: null, end_date: null, comment: '', created_by_name: 'Администратор',
+      created_at: '2026-11-20 10:00:00', updated_at: '2026-11-30 10:00:00',
+      items: [
+        { id: 11, project_id: 1, section: 'Работы', name: 'Монтаж уличной камеры', unit: 'точка', qty: 4, price_cost: 0, price_sell: 0, price_work: 800, sort_order: 0 },
+        { id: 12, project_id: 1, section: 'Оборудование', name: 'Камера IP', unit: 'шт', qty: 4, price_cost: 2500, price_sell: 3500, price_work: 0, sort_order: 1 },
+      ],
+      transactions: [{ id: 1, type: 'income', category: 'Монтаж', amount: 23200, date: '2026-11-30', comment: 'Приход по смете' }],
+      totals: { items_count: 2, total_cost: 10000, total_sell: 14000, total_work: 3200, total_client: 17200, total_profit: 7200 },
+    } },
+    '/api/install/projects': { body: [
+      { id: 1, title: 'Видеонаблюдение склад', kind: 'video', status: 'work', client_name: 'Тест Клиент', address: 'Псков, ул. Складская, 1', items_count: 2, total_cost: 10000, total_sell: 14000, total_work: 3200, total_client: 17200, total_profit: 7200, updated_at: '2026-11-30 10:00:00' },
+    ] },
+    '/api/install/catalog': { body: [
+      { id: 1, kind: 'work', section: 'Видеонаблюдение — работы', name: 'Монтаж уличной камеры', unit: 'точка', price_cost: 0, price_sell: 0, price_work: 800 },
+      { id: 2, kind: 'material', section: 'Видеонаблюдение — оборудование', name: 'Камера уличная IP 4МП (IP67)', unit: 'шт', price_cost: 2500, price_sell: 3500, price_work: 0 },
+    ] },
   });
 
   window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8'));
@@ -150,10 +184,28 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (18)', navCount === 18);
-  check('группы меню: CRM / Сайт / Система', [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Сайт,Система');
+  check('боковое меню: ' + navCount + ' пунктов (21)', navCount === 21);
+  check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
+    [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
   check('пользователь в шапке', d.querySelector('#userName').textContent === 'Администратор');
+
+  // сворачиваемые группы меню
+  const clickGroup = async (name) => {
+    const g = [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === name);
+    g.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await wait(30);
+  };
+  await clickGroup('CRM');
+  check('группа CRM свёрнута:16 пунктов', d.querySelectorAll('.nav-item').length === 16,
+    `got ${d.querySelectorAll('.nav-item').length}`);
+  check('состояние группы в localStorage',
+    (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
+  check('свёрнутая группа помечена is-collapsed',
+    [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
+  await clickGroup('CRM');
+  check('группа CRM раскрыта:21 пункт', d.querySelectorAll('.nav-item').length === 21,
+    `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
   check('дашборд: 5 стат-карточек', d.querySelectorAll('.stat-card').length === 5);
@@ -226,6 +278,52 @@ async function testAdmin() {
   await wait(60);
   check('журнал: запись', d.querySelectorAll('.table tbody tr').length === 1);
 
+  // бухгалтерия
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'finance').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  check('бухгалтерия: 4 стат-карточки', d.querySelectorAll('.stat-card').length === 4,
+    `got ${d.querySelectorAll('.stat-card').length}`);
+  check('бухгалтерия: прибыль 8 700 ₽',
+    [...d.querySelectorAll('.stat-card')].some((c) => c.querySelector('.stat-card__label').textContent === 'Прибыль'
+      && c.querySelector('.stat-card__value').textContent.replace(/\u00A0/g, ' ').includes('8 700')));
+  check('бухгалтерия: 2 строки операций', d.querySelectorAll('#tabBody .table tbody tr').length === 2);
+  check('бухгалтерия: пилюли приход/расход',
+    !!d.querySelector('.pill--in') && !!d.querySelector('.pill--out'));
+  check('бухгалтерия: разбивка по категориям (2)', d.querySelectorAll('.cat-row').length === 2);
+
+  // монтаж: список проектов
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'install').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  check('проекты: 5 стат-карточек', d.querySelectorAll('.stat-card').length === 5,
+    `got ${d.querySelectorAll('.stat-card').length}`);
+  check('проекты: строка в таблице', d.querySelectorAll('#tabBody .table tbody tr').length === 1);
+  check('проекты: пилюли статуса и типа',
+    !!d.querySelector('.pill--status-work') && !!d.querySelector('.pill--kind-video'));
+
+  // монтаж: карточка проекта со сметой
+  d.querySelector('#tabBody .table tbody tr').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(150);
+  check('проект: заголовок', (d.querySelector('.install-head__title') || {}).textContent === 'Видеонаблюдение склад');
+  check('проект: итоги (5 карточек)', d.querySelectorAll('.stat-card').length === 5);
+  check('смета: 2 позиции', d.querySelectorAll('.est tbody tr:not(.est-section)').length === 2,
+    `got ${d.querySelectorAll('.est tbody tr:not(.est-section)').length}`);
+  check('смета: 2 секции', d.querySelectorAll('.est-section').length === 2);
+  check('смета: итого для клиента в футере (17 200)',
+    !!d.querySelector('.est-foot') && d.querySelector('.est-foot').textContent.replace(/\u00A0/g, ' ').includes('17 200'));
+  check('смета: поля-инлайн-редактор', d.querySelectorAll('.est .cell-in').length >= 8);
+  check('проект: движения по бухгалтерии (1)', d.querySelectorAll('.card .table tbody tr').length >= 1);
+  check('проект: кнопки прихода/расхода',
+    [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Приход по смете'))
+    && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Расход по смете')));
+
+  // справочник смет
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'catalog').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  check('справочник: 2 позиции', d.querySelectorAll('#tabBody .table tbody tr:not(.est-section)').length === 2,
+    `got ${d.querySelectorAll('#tabBody .table tbody tr:not(.est-section)').length}`);
+  check('справочник: пилюли типов', !!d.querySelector('.pill--work') && !!d.querySelector('.pill--mat'));
+  check('справочник: подсказка про конструктор', d.body.textContent.includes('конструктор смет'));
+
   // контент: вкладка Общее
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'settings').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);
@@ -263,7 +361,7 @@ async function testAdmin() {
   mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
   await wait(150);
   const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
-  check('менеджер: CRM + Заявки + Доступ (6 пунктов)', mNav.length === 6);
+  check('менеджер: CRM + Монтаж + Финансы + Доступ (9 пунктов)', mNav.length === 9, `got ${mNav.length}`);
   check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
   check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
 }
