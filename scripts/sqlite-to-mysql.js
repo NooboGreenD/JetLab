@@ -19,7 +19,8 @@ const fs = require('fs');
 const { ready, db, driver, DATA_DIR } = require('../db');
 
 const TABLES = ['users', 'sessions', 'clients', 'deals', 'deal_events', 'activities', 'requests', 'audit_log', 'site_content',
-  'install_projects', 'install_items', 'install_catalog', 'finance_transactions'];
+  'install_projects', 'install_items', 'install_catalog', 'finance_transactions',
+  'chat_messages', 'chat_attachments', 'chat_reads'];
 
 async function main() {
   await ready;

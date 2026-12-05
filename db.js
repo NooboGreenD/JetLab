@@ -269,6 +269,28 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  text TEXT NOT NULL DEFAULT '',
+  edited_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS chat_attachments (
+  id TEXT PRIMARY KEY,
+  message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  seq INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS chat_reads (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  last_read_id INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
 CREATE INDEX IF NOT EXISTS idx_deals_client ON deals(client_id);
 CREATE INDEX IF NOT EXISTS idx_deals_owner ON deals(owner_id);
@@ -469,6 +491,33 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
   CONSTRAINT fk_fin_deal FOREIGN KEY (deal_id) REFERENCES deals (id) ON DELETE SET NULL,
   CONSTRAINT fk_fin_project FOREIGN KEY (project_id) REFERENCES install_projects (id) ON DELETE SET NULL,
   CONSTRAINT fk_fin_user FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  text TEXT NOT NULL,
+  edited_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_chat_created (created_at),
+  CONSTRAINT fk_chat_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS chat_attachments (
+  id VARCHAR(36) PRIMARY KEY,
+  message_id INT NOT NULL,
+  filename VARCHAR(255) NOT NULL,
+  mime VARCHAR(100) NOT NULL,
+  size INT NOT NULL DEFAULT 0,
+  seq INT NOT NULL DEFAULT 0,
+  KEY idx_chatatt_msg (message_id),
+  CONSTRAINT fk_chatatt_msg FOREIGN KEY (message_id) REFERENCES chat_messages (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS chat_reads (
+  user_id INT PRIMARY KEY,
+  last_read_id INT NOT NULL DEFAULT 0,
+  CONSTRAINT fk_chatread_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `;
 

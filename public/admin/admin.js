@@ -21,6 +21,10 @@
     installOpenId: null,
     catalogFilter: { kind: '', q: '' },
     catalogCache: null, // справочник смет (загружается лениво)
+    chat: { loaded: false, messages: [], hasMore: false, pendingFiles: [], editingId: null },
+    chatUnread: 0,
+    chatTimer: null,
+    chatBlobUrls: new Map(), // attachmentId → objectURL (кэш картинок)
   };
 
   const STAGES = [
@@ -270,6 +274,7 @@
     { id: 'deals', title: 'Сделки', special: 'deals' },
     { id: 'tasks', title: 'Задачи', special: 'tasks' },
     { id: 'requests', title: 'Заявки', special: 'requests' },
+    { id: 'chat', title: 'Чат', special: 'chat', subtitle: 'Внутренние сообщения сотрудников' },
     { group: 'Монтаж' },
     { id: 'install', title: 'Проекты', special: 'install', subtitle: 'Монтажные объекты: видеонаблюдение и электромонтаж, сметы и прибыль' },
     { id: 'catalog', title: 'Справочник смет', special: 'catalog', subtitle: 'Типовые работы и материалы для быстрой сборки смет' },
@@ -1757,6 +1762,13 @@
     badge.hidden = n === 0;
   }
 
+  function updateChatBadge() {
+    const badge = $('#badgeChat');
+    if (!badge) return;
+    badge.textContent = state.chatUnread;
+    badge.hidden = !state.chatUnread;
+  }
+
   /* ======================================================================
      СИСТЕМА: СОТРУДНИКИ, ЖУРНАЛ, ДОСТУП
      ====================================================================== */
@@ -2026,6 +2038,9 @@
     $('#tabSubtitle').textContent = tab.subtitle || '';
     $$('.nav-item').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tabId));
     $('#savebar').hidden = true;
+    // опрос чата и слушатель кликов живут только на вкладке «Чат»
+    if (state.chatTimer) { clearInterval(state.chatTimer); state.chatTimer = null; }
+    if (state.chatOnDocClick) { document.removeEventListener('click', state.chatOnDocClick); state.chatOnDocClick = null; }
 
     // Если группа активной вкладки свёрнута — раскрыть (иначе пункт невидим).
     const idx = MENU.findIndex((m) => m.id === tabId);
@@ -2051,6 +2066,7 @@
         case 'deals': renderDeals(body); break;
         case 'tasks': renderTasks(body); break;
         case 'requests': renderRequestsTab(body); break;
+        case 'chat': renderChatTab(body); break;
         case 'finance': renderFinanceTab(body); break;
         case 'install': renderInstallTab(body); break;
         case 'catalog': renderCatalogTab(body); break;
@@ -2141,10 +2157,10 @@
       b.dataset.tab = m.id;
       b.innerHTML = '<span></span>';
       b.firstChild.textContent = m.title;
-      if (m.id === 'requests') {
+      if (m.id === 'requests' || m.id === 'chat') {
         const badge = document.createElement('span');
         badge.className = 'nav-item__badge';
-        badge.id = 'badgeRequests';
+        badge.id = m.id === 'requests' ? 'badgeRequests' : 'badgeChat';
         badge.hidden = true;
         b.appendChild(badge);
       }
@@ -3376,6 +3392,513 @@
     await draw();
   }
 
+  /* ======================================================================
+     ЧАТ СОТРУДНИКОВ
+     ====================================================================== */
+  const CHAT_MIME_OK = [
+    'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+    'application/pdf', 'text/plain', 'text/csv',
+    'application/zip', 'application/x-zip-compressed',
+    'application/msword', 'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ];
+  const CHAT_EMOJI = [
+    '😀', '😁', '😂', '🤣', '😊', '😉', '😍', '😎',
+    '🤩', '🥳', '😏', '😢', '😭', '😡', '🥺', '😱',
+    '🤔', '🙃', '😴', '🤝', '👍', '👎', '👌', '✌️',
+    '🤞', '👏', '🙏', '💪', '🔥', '✅', '❌', '⚠️',
+    '💡', '🎉', '🎯', '📌', '📎', '⏰', '☎️', '🖥️',
+    '🔧', '🧹', '🧰', '📦', '✍️', '📝', '⭐', '❤️',
+  ];
+  const AVATAR_COLORS = ['#f78cf5', '#22d3ee', '#ffe800', '#3ddc84'];
+
+  const fileToBase64 = (f) => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1] || '');
+    r.onerror = () => rej(new Error('Не удалось прочитать файл'));
+    r.readAsDataURL(f);
+  });
+
+  function fmtChatTime(s) {
+    const d = new Date(String(s || '').replace(' ', 'T'));
+    if (isNaN(d)) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    if (d.toDateString() === new Date().toDateString()) return hm;
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + ' ' + hm;
+  }
+
+  function fmtFileSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' Б';
+    if (n < 1024 * 1024) return Math.round(n / 1024) + ' КБ';
+    return (n / (1024 * 1024)).toFixed(1).replace('.', ',') + ' МБ';
+  }
+
+  function nameHash(n) {
+    let h = 0;
+    for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return h;
+  }
+
+  function initials(name) {
+    return String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+  }
+
+  /** Лёгкая разметка: **жирный**, *курсив*, ~~зачёркнутый~~, `код`,
+   *  строки «> цитата», ссылки, переносы строк. Сначала экранирование. */
+  function renderRich(text) {
+    let s = esc(String(text || ''));
+    s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    s = s.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+    s = s.replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
+    s = s.replace(/(^|\n)&gt; (.+)/g, '$1<blockquote>$2</blockquote>');
+    s = s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    s = s.replace(/\n/g, '<br>');
+    return s;
+  }
+
+  function applyFormat(ta, fmt) {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e);
+    const wrap = (mark, ph) => {
+      const inner = sel || ph;
+      ta.value = ta.value.slice(0, s) + mark + inner + mark + ta.value.slice(e);
+      ta.focus();
+      ta.setSelectionRange(s + mark.length, s + mark.length + inner.length);
+    };
+    if (fmt === 'bold') wrap('**', 'жирный');
+    else if (fmt === 'italic') wrap('*', 'курсив');
+    else if (fmt === 'strike') wrap('~~', 'зачёркнутый');
+    else if (fmt === 'code') wrap('`', 'код');
+    else if (fmt === 'quote') {
+      const inner = sel || 'текст цитаты';
+      const q = inner.split('\n').map((l) => '> ' + l).join('\n');
+      ta.value = ta.value.slice(0, s) + q + ta.value.slice(e);
+      ta.focus();
+      ta.setSelectionRange(s, s + q.length);
+    }
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** Вложение → objectURL (с Bearer-заголовком; кэшируется на сессию). */
+  async function chatAttachmentUrl(id) {
+    if (state.chatBlobUrls.has(id)) return state.chatBlobUrls.get(id);
+    try {
+      const r = await fetch('/api/chat/attachments/' + id, { headers: { Authorization: 'Bearer ' + token } });
+      if (!r.ok) return null;
+      const url = URL.createObjectURL(await r.blob());
+      state.chatBlobUrls.set(id, url);
+      return url;
+    } catch { return null; }
+  }
+
+  function chatDownload(att) {
+    chatAttachmentUrl(att.id).then((url) => {
+      if (!url) return toast('Файл недоступен', true);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = att.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+  }
+
+  function chatMessageEl(m, listEl, prev) {
+    const chat = state.chat;
+    const own = state.user && m.user_id === state.user.id;
+    const canDelete = own || (state.user && state.user.role === 'admin');
+    const t = new Date(String(m.created_at).replace(' ', 'T'));
+    const pt = prev ? new Date(String(prev.created_at).replace(' ', 'T')) : null;
+    const grouped = !!(prev && prev.user_id === m.user_id && !isNaN(t) && pt && !isNaN(pt) && t - pt < 5 * 60000);
+
+    const el = document.createElement('div');
+    el.className = 'msg' + (own ? ' is-own' : '') + (grouped ? ' is-grouped' : '');
+    el.dataset.id = m.id;
+
+    const av = document.createElement('div');
+    av.className = 'msg__avatar';
+    av.textContent = initials(m.user_name);
+    av.style.color = AVATAR_COLORS[nameHash(m.user_name) % AVATAR_COLORS.length];
+    av.title = m.user_name;
+
+    const wrapEl = document.createElement('div');
+    wrapEl.className = 'msg__wrap';
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'msg__body';
+
+    if (!grouped) {
+      const head = document.createElement('div');
+      head.className = 'msg__head';
+      const author = document.createElement('span');
+      author.className = 'msg__author';
+      author.textContent = m.user_name + (m.is_admin ? ' · админ' : '');
+      const time = document.createElement('span');
+      time.className = 'msg__time';
+      time.textContent = fmtChatTime(m.created_at);
+      head.append(author, time);
+      if (m.edited) {
+        const ed = document.createElement('span');
+        ed.className = 'msg__edited';
+        ed.textContent = 'изменено';
+        ed.title = 'Изменено: ' + fmtChatTime(m.edited_at);
+        head.appendChild(ed);
+      }
+      bodyEl.appendChild(head);
+    }
+
+    if (chat.editingId === m.id) {
+      const edit = document.createElement('div');
+      edit.className = 'msg__edit';
+      const eta = document.createElement('textarea');
+      eta.className = 'chat__input';
+      eta.value = m.text;
+      const row = document.createElement('div');
+      row.className = 'msg__edit-row';
+      const save = document.createElement('button');
+      save.className = 'btn btn--primary btn--sm';
+      save.textContent = 'Сохранить';
+      save.addEventListener('click', async () => {
+        try {
+          const upd = await api('/api/chat/messages/' + m.id, { method: 'PATCH', body: { text: eta.value } });
+          Object.assign(m, upd);
+          chat.editingId = null;
+          renderChatList(listEl);
+          toast('Сообщение обновлено');
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      const cancel = document.createElement('button');
+      cancel.className = 'btn btn--ghost btn--sm';
+      cancel.textContent = 'Отмена';
+      cancel.addEventListener('click', () => { chat.editingId = null; renderChatList(listEl); });
+      row.append(save, cancel);
+      edit.append(eta, row);
+      bodyEl.appendChild(edit);
+    } else {
+      if (m.text) {
+        const textEl = document.createElement('div');
+        textEl.className = 'msg__text';
+        textEl.innerHTML = renderRich(m.text);
+        bodyEl.appendChild(textEl);
+      }
+      if (m.attachments && m.attachments.length) {
+        const filesEl = document.createElement('div');
+        filesEl.className = 'msg__files';
+        m.attachments.forEach((a) => {
+          if (String(a.mime).startsWith('image/')) {
+            const holder = document.createElement('span');
+            holder.className = 'msg__img-holder';
+            holder.title = a.filename + ' — клик, чтобы скачать';
+            const img = document.createElement('img');
+            img.className = 'msg__img';
+            img.alt = a.filename;
+            holder.appendChild(img);
+            holder.addEventListener('click', () => chatDownload(a));
+            filesEl.appendChild(holder);
+            chatAttachmentUrl(a.id).then((u) => { if (u && img.isConnected) img.src = u; });
+          } else {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'msg__file';
+            chip.title = 'Скачать: ' + a.filename;
+            chip.innerHTML = '<span aria-hidden="true">📄</span><span class="msg__file-name"></span><span class="msg__file-size"></span>';
+            chip.querySelector('.msg__file-name').textContent = a.filename;
+            chip.querySelector('.msg__file-size').textContent = fmtFileSize(a.size);
+            chip.addEventListener('click', () => chatDownload(a));
+            filesEl.appendChild(chip);
+          }
+        });
+        bodyEl.appendChild(filesEl);
+      }
+
+      if (own || canDelete) {
+        const actions = document.createElement('div');
+        actions.className = 'msg__actions';
+        if (own) {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'msg__action';
+          editBtn.textContent = 'Изменить';
+          editBtn.addEventListener('click', () => { chat.editingId = m.id; renderChatList(listEl); });
+          actions.appendChild(editBtn);
+        }
+        if (canDelete) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'msg__action';
+          delBtn.textContent = 'Удалить';
+          delBtn.addEventListener('click', async () => {
+            if (!confirm('Удалить сообщение?')) return;
+            try {
+              await api('/api/chat/messages/' + m.id, { method: 'DELETE' });
+              chat.messages = chat.messages.filter((x) => x.id !== m.id);
+              renderChatList(listEl);
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          actions.appendChild(delBtn);
+        }
+        bodyEl.appendChild(actions);
+      }
+    }
+
+    wrapEl.appendChild(bodyEl);
+    el.append(av, wrapEl);
+    return el;
+  }
+
+  function renderChatList(listEl) {
+    const chat = state.chat;
+    listEl.innerHTML = '';
+    if (chat.hasMore) {
+      const older = document.createElement('button');
+      older.type = 'button';
+      older.className = 'btn btn--ghost btn--sm chat__older';
+      older.textContent = '↑ Показать ранее';
+      older.addEventListener('click', async () => {
+        const first = chat.messages[0];
+        if (!first) return;
+        older.disabled = true;
+        const h = listEl.scrollHeight;
+        const top = listEl.scrollTop;
+        try {
+          const data = await api('/api/chat/messages?before=' + first.id + '&limit=50');
+          chat.messages = [...data.messages, ...chat.messages];
+          chat.hasMore = data.has_more;
+          renderChatList(listEl);
+          listEl.scrollTop = top + (listEl.scrollHeight - h);
+        } catch (e) {
+          older.disabled = false;
+          if (e.message !== 'unauthorized') toast(e.message, true);
+        }
+      });
+      listEl.appendChild(older);
+    }
+    if (!chat.messages.length) {
+      listEl.appendChild(noteEl('Пока сообщений нет. Напишите первым — история сохраняется для всех сотрудников.'));
+      return;
+    }
+    chat.messages.forEach((m, i) => {
+      listEl.appendChild(chatMessageEl(m, listEl, i > 0 ? chat.messages[i - 1] : null));
+    });
+  }
+
+  async function renderChatTab(body) {
+    body.innerHTML = '';
+    const chat = state.chat;
+
+    if (!chat.loaded) {
+      let data;
+      try { data = await api('/api/chat/messages?limit=50'); }
+      catch (e) {
+        if (e.message !== 'unauthorized') body.innerHTML = '<p class="empty-note">Не удалось загрузить чат.</p>';
+        return;
+      }
+      if (activeTab !== 'chat') return; // пользователь уже ушёл
+      chat.messages = data.messages;
+      chat.hasMore = data.has_more;
+      chat.loaded = true;
+      api('/api/chat/read', { method: 'POST' }).catch(() => {});
+      state.chatUnread = 0;
+      updateChatBadge();
+    }
+
+    const panel = document.createElement('div');
+    panel.className = 'chat';
+    const listEl = document.createElement('div');
+    listEl.className = 'chat__list';
+    panel.appendChild(listEl);
+
+    /* ---------- композер ---------- */
+    const composer = document.createElement('div');
+    composer.className = 'chat__composer';
+
+    const toolbar = document.createElement('div');
+    toolbar.className = 'chat__toolbar';
+
+    const addFmt = (label, fmt, title, cls) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat__fmt' + (cls ? ' ' + cls : '');
+      b.dataset.fmt = fmt;
+      b.textContent = label;
+      b.title = title;
+      toolbar.appendChild(b);
+      return b;
+    };
+    addFmt('B', 'bold', 'Жирный', 'is-bold');
+    addFmt('I', 'italic', 'Курсив', 'is-italic');
+    addFmt('S', 'strike', 'Зачёркнутый', 'is-strike');
+    addFmt('</>', 'code', 'Код', 'is-code');
+    addFmt('❝', 'quote', 'Цитата', 'is-quote');
+    toolbar.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-fmt]');
+      if (!b) return;
+      applyFormat(ta, b.dataset.fmt);
+    });
+
+    const emojiWrap = document.createElement('span');
+    emojiWrap.className = 'chat__emoji-wrap';
+    const emojiBtn = document.createElement('button');
+    emojiBtn.type = 'button';
+    emojiBtn.className = 'chat__fmt chat__emoji-btn';
+    emojiBtn.textContent = '😊';
+    emojiBtn.title = 'Смайлики';
+    const emojiPanel = document.createElement('div');
+    emojiPanel.className = 'chat__emoji';
+    emojiPanel.hidden = true;
+    CHAT_EMOJI.forEach((em) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat__emoji-item';
+      b.textContent = em;
+      b.addEventListener('click', () => {
+        const s = ta.selectionStart;
+        const e2 = ta.selectionEnd;
+        ta.value = ta.value.slice(0, s) + em + ta.value.slice(e2);
+        ta.focus();
+        ta.setSelectionRange(s + em.length, s + em.length);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      emojiPanel.appendChild(b);
+    });
+    emojiBtn.addEventListener('click', () => { emojiPanel.hidden = !emojiPanel.hidden; });
+    emojiWrap.append(emojiBtn, emojiPanel);
+    toolbar.appendChild(emojiWrap);
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    const attachBtn = document.createElement('button');
+    attachBtn.type = 'button';
+    attachBtn.className = 'chat__fmt';
+    attachBtn.textContent = '📎';
+    attachBtn.title = 'Прикрепить файл (до 5 × 3 МБ)';
+    attachBtn.addEventListener('click', () => fileInput.click());
+    toolbar.appendChild(attachBtn);
+    toolbar.appendChild(fileInput);
+
+    const hint = document.createElement('span');
+    hint.className = 'chat__hint';
+    hint.textContent = 'Enter — отправить · Shift+Enter — перенос';
+    toolbar.appendChild(hint);
+
+    const pendingEl = document.createElement('div');
+    pendingEl.className = 'chat__pending';
+
+    const ta = document.createElement('textarea');
+    ta.className = 'chat__input';
+    ta.rows = 1;
+    ta.placeholder = 'Сообщение…';
+
+    const sendBtn = document.createElement('button');
+    sendBtn.className = 'btn btn--primary';
+    sendBtn.textContent = 'Отправить';
+
+    const inputRow = document.createElement('div');
+    inputRow.className = 'chat__input-row';
+    inputRow.append(ta, sendBtn);
+
+    composer.append(toolbar, pendingEl, inputRow);
+    panel.appendChild(composer);
+    body.appendChild(panel);
+
+    function renderPending() {
+      pendingEl.innerHTML = '';
+      chat.pendingFiles.forEach((f, i) => {
+        const chip = document.createElement('span');
+        chip.className = 'chat__pending-chip';
+        chip.innerHTML = '<span aria-hidden="true">📎</span><span class="chat__pending-name"></span><span class="chat__pending-size"></span><button type="button" class="chat__pending-x" aria-label="Убрать">✕</button>';
+        chip.querySelector('.chat__pending-name').textContent = f.name;
+        chip.querySelector('.chat__pending-size').textContent = fmtFileSize(f.size);
+        chip.querySelector('.chat__pending-x').addEventListener('click', () => {
+          chat.pendingFiles.splice(i, 1);
+          renderPending();
+        });
+        pendingEl.appendChild(chip);
+      });
+    }
+
+    fileInput.addEventListener('change', () => {
+      for (const f of fileInput.files) {
+        if (chat.pendingFiles.length >= 5) { toast('Не больше 5 файлов', true); break; }
+        if (!CHAT_MIME_OK.includes(f.type)) { toast('Тип файла не поддерживается: ' + f.name, true); continue; }
+        if (f.size > 3 * 1024 * 1024) { toast('Файл больше 3 МБ: ' + f.name, true); continue; }
+        chat.pendingFiles.push(f);
+      }
+      fileInput.value = '';
+      renderPending();
+    });
+
+    async function send() {
+      const text = ta.value;
+      if (!text.trim() && !chat.pendingFiles.length) return;
+      sendBtn.disabled = true;
+      try {
+        const files = [];
+        for (const f of chat.pendingFiles) files.push({ name: f.name, mime: f.type, data: await fileToBase64(f) });
+        const msg = await api('/api/chat/messages', { method: 'POST', body: { text, files } });
+        chat.messages.push(msg);
+        ta.value = '';
+        ta.style.height = 'auto';
+        chat.pendingFiles = [];
+        renderPending();
+        renderChatList(listEl);
+        listEl.scrollTop = listEl.scrollHeight;
+        api('/api/chat/read', { method: 'POST' }).catch(() => {});
+        state.chatUnread = 0;
+        updateChatBadge();
+      } catch (e) {
+        if (e.message !== 'unauthorized') toast(e.message, true);
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+    sendBtn.addEventListener('click', send);
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    });
+    ta.addEventListener('input', () => {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+    });
+
+    // закрытие панели эмодзи по клику вне её
+    if (state.chatOnDocClick) document.removeEventListener('click', state.chatOnDocClick);
+    state.chatOnDocClick = (e) => {
+      if (emojiPanel.hidden) return;
+      if (emojiPanel.contains(e.target) || e.target === emojiBtn) return;
+      emojiPanel.hidden = true;
+    };
+    document.addEventListener('click', state.chatOnDocClick);
+
+    renderChatList(listEl);
+    listEl.scrollTop = listEl.scrollHeight;
+
+    /* ---------- опрос новых сообщений ---------- */
+    state.chatTimer = setInterval(async () => {
+      if (activeTab !== 'chat' || chat.editingId) return;
+      try {
+        const data = await api('/api/chat/messages?limit=30');
+        const maxId = chat.messages.length ? chat.messages[chat.messages.length - 1].id : 0;
+        const fresh = data.messages.filter((m) => m.id > maxId);
+        if (!fresh.length) return;
+        const near = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 120;
+        chat.messages.push(...fresh);
+        renderChatList(listEl);
+        if (near) listEl.scrollTop = listEl.scrollHeight;
+        api('/api/chat/read', { method: 'POST' }).catch(() => {});
+        state.chatUnread = 0;
+        updateChatBadge();
+      } catch { /* ignore */ }
+    }, 8000);
+  }
+
   /* ---------- вход / выход ---------- */
   function showLogin(msg) {
     $('#app').hidden = true;
@@ -3416,6 +3939,7 @@
     activeTab = 'dashboard';
     renderTab('dashboard');
     api('/api/admin/requests').then((r) => { state.requestsCache = r; updateBadge(); }).catch(() => {});
+    api('/api/chat/unread').then((r) => { state.chatUnread = r.count || 0; updateChatBadge(); }).catch(() => {});
   }
 
   function initLogin() {
