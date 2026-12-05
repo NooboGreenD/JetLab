@@ -169,6 +169,10 @@ async function testAdmin() {
     ] },
     '/api/chat/unread': { body: { count: 2 } },
     '/api/chat/read': { body: { ok: true } },
+    '/api/chat/members': { body: [
+      { id: 1, name: 'Администратор', role: 'admin' },
+      { id: 2, name: 'Менеджер', role: 'manager' },
+    ] },
     '/api/chat/messages': (opts) => {
       if (opts.method === 'POST') {
         const b = JSON.parse(opts.body);
@@ -182,7 +186,7 @@ async function testAdmin() {
       return { body: {
         messages: [{
           id: 1, user_id: 2, user_name: 'Менеджер', is_admin: false,
-          text: 'Привет, **жирный** и *курсив*\n> цитата',
+          text: 'Привет, **жирный** и *курсив*\n> цитата\n@Администратор, посмотри',
           edited: true, edited_at: '2026-11-30 12:01:00',
           created_at: '2026-11-30 12:00:00', attachments: [],
         }],
@@ -355,6 +359,7 @@ async function testAdmin() {
   check('чат: форматирование **жирный**', chatHtml.includes('<b>жирный</b>'));
   check('чат: форматирование *курсив*', chatHtml.includes('<i>курсив</i>'));
   check('чат: цитата', chatHtml.includes('<blockquote>цитата</blockquote>'));
+  check('чат: упоминание подсвечено', chatHtml.includes('<span class="mention">@Администратор</span>'));
   check('чат: отметка «изменено»', chatHtml.includes('изменено'));
   check('чат: бейдж сброшен после открытия', d.querySelector('#badgeChat').hidden);
   check('чат: кнопка «показать ранее»', !!d.querySelector('.chat__older'));
@@ -384,6 +389,32 @@ async function testAdmin() {
   check('чат: сообщение отправлено и отрисовано', d.querySelectorAll('.msg').length === 2,
     `got ${d.querySelectorAll('.msg').length}`);
   check('чат: отправленный текст отформатирован', (d.querySelector('.chat__list').innerHTML || '').includes('<b>слово</b>'));
+
+  // цитирование
+  const quoteBtn = [...d.querySelectorAll('.msg .msg__action')].find((b) => b.textContent === 'Цитировать');
+  check('чат: кнопка «Цитировать» у всех сообщений', !!quoteBtn);
+  quoteBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  const qta = d.querySelector('.chat__input-row .chat__input');
+  check('чат: цитата вставлена в композер', qta.value.startsWith('> **Менеджер**'), `got ${JSON.stringify(qta.value.slice(0, 30))}`);
+
+  // @упоминание
+  qta.value = '';
+  qta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  qta.value = '@Мен';
+  qta.focus();
+  qta.setSelectionRange(qta.value.length, qta.value.length);
+  qta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await wait(30);
+  check('чат: выпадающий список @упоминаний',
+    !d.querySelector('.chat__mention').hidden && d.querySelectorAll('.chat__mention-item').length === 1,
+    `hidden=${d.querySelector('.chat__mention').hidden} items=${d.querySelectorAll('.chat__mention-item').length}`);
+  qta.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await wait(30);
+  check('чат: Enter вставил @Менеджер', qta.value === '@Менеджер ', `got ${JSON.stringify(qta.value)}`);
+
+  // колокольчик уведомлений
+  check('чат: кнопка уведомлений (🔔)', !!d.querySelector('.chat__bell') && d.querySelector('.chat__bell').textContent === '🔔');
 
   // контент: вкладка Общее
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'settings').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

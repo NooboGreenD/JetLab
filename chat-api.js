@@ -74,6 +74,13 @@ async function messagesWithMeta(rows) {
   });
 }
 
+/* ---------- сотрудники для @упоминаний (все вошедшие) ---------- */
+router.get('/members', ah(async (req, res) => {
+  const rows = await db.prepare(
+    "SELECT id, username, full_name, role FROM users WHERE active = 1 ORDER BY full_name, username").all();
+  res.json(rows.map((u) => ({ id: u.id, name: displayName(u), role: u.role })));
+}));
+
 /* ---------- история (снизу вверх, страницами) ---------- */
 router.get('/messages', ah(async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);

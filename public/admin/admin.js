@@ -24,6 +24,8 @@
     chat: { loaded: false, messages: [], hasMore: false, pendingFiles: [], editingId: null },
     chatUnread: 0,
     chatTimer: null,
+    chatNotifyTimer: null, // глобальный опрос непрочитанного (живёт вне вкладки)
+    chatMembers: [],       // сотрудники для @упоминаний
     chatBlobUrls: new Map(), // attachmentId → objectURL (кэш картинок)
   };
 
@@ -3448,16 +3450,50 @@
 
   /** Лёгкая разметка: **жирный**, *курсив*, ~~зачёркнутый~~, `код`,
    *  строки «> цитата», ссылки, переносы строк. Сначала экранирование. */
+  const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
   function renderRich(text) {
     let s = esc(String(text || ''));
     s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
     s = s.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<i>$2</i>');
     s = s.replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
-    s = s.replace(/(^|\n)&gt; (.+)/g, '$1<blockquote>$2</blockquote>');
+    // соседние строки «> …» склеиваются в ОДИН блок цитаты
+    s = s.replace(/(^|\n)((?:&gt;[^\n]*\n?)+)/g, (m0, sep, block) => {
+      const inner = block.replace(/\n+$/, '').split('\n')
+        .map((l) => l.replace(/^&gt; ?/, '')).join('<br>');
+      return sep + '<blockquote>' + inner + '</blockquote>';
+    });
     s = s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    // @упоминания сотрудников — одним проходом (без вложенных span)
+    const names = (state.chatMembers || []).map((m) => m.name).filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    if (names.length) {
+      const re = new RegExp('@(' + names.map(escapeRe).join('|') + ')', 'gi');
+      s = s.replace(re, (m0, name) => '<span class="mention">@' + esc(name) + '</span>');
+    }
     s = s.replace(/\n/g, '<br>');
     return s;
+  }
+
+  /** Вставляет цитату сообщения в композер (текстом «> **Имя** …»). */
+  function chatInsertQuote(m) {
+    const ta = document.querySelector('.chat__input-row .chat__input');
+    if (!ta) return;
+    const time = fmtChatTime(m.created_at);
+    const raw = String(m.text || '').split('\n').slice(0, 6)
+      .map((l) => l.replace(/^> ?/, '')).join('\n') || '[вложение]';
+    const quote = '> **' + m.user_name + '** (' + time + '):\n'
+      + raw.split('\n').map((l) => '> ' + l).join('\n') + '\n';
+    const pos = ta.selectionStart != null ? ta.selectionStart : ta.value.length;
+    const before = ta.value.slice(0, pos);
+    const prefix = before && !before.endsWith('\n') ? '\n' : '';
+    ta.value = before + prefix + quote + ta.value.slice(ta.selectionEnd != null ? ta.selectionEnd : pos);
+    const caret = (before + prefix + quote).length;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    toast('Цитата вставлена — допишите и отправьте');
   }
 
   function applyFormat(ta, fmt) {
@@ -3616,34 +3652,38 @@
         bodyEl.appendChild(filesEl);
       }
 
-      if (own || canDelete) {
-        const actions = document.createElement('div');
-        actions.className = 'msg__actions';
-        if (own) {
-          const editBtn = document.createElement('button');
-          editBtn.type = 'button';
-          editBtn.className = 'msg__action';
-          editBtn.textContent = 'Изменить';
-          editBtn.addEventListener('click', () => { chat.editingId = m.id; renderChatList(listEl); });
-          actions.appendChild(editBtn);
-        }
-        if (canDelete) {
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'msg__action';
-          delBtn.textContent = 'Удалить';
-          delBtn.addEventListener('click', async () => {
-            if (!confirm('Удалить сообщение?')) return;
-            try {
-              await api('/api/chat/messages/' + m.id, { method: 'DELETE' });
-              chat.messages = chat.messages.filter((x) => x.id !== m.id);
-              renderChatList(listEl);
-            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
-          });
-          actions.appendChild(delBtn);
-        }
-        bodyEl.appendChild(actions);
+      const actions = document.createElement('div');
+      actions.className = 'msg__actions';
+      const quoteBtn = document.createElement('button');
+      quoteBtn.type = 'button';
+      quoteBtn.className = 'msg__action';
+      quoteBtn.textContent = 'Цитировать';
+      quoteBtn.addEventListener('click', () => chatInsertQuote(m));
+      actions.appendChild(quoteBtn);
+      if (own) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'msg__action';
+        editBtn.textContent = 'Изменить';
+        editBtn.addEventListener('click', () => { chat.editingId = m.id; renderChatList(listEl); });
+        actions.appendChild(editBtn);
       }
+      if (canDelete) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'msg__action';
+        delBtn.textContent = 'Удалить';
+        delBtn.addEventListener('click', async () => {
+          if (!confirm('Удалить сообщение?')) return;
+          try {
+            await api('/api/chat/messages/' + m.id, { method: 'DELETE' });
+            chat.messages = chat.messages.filter((x) => x.id !== m.id);
+            renderChatList(listEl);
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        actions.appendChild(delBtn);
+      }
+      bodyEl.appendChild(actions);
     }
 
     wrapEl.appendChild(bodyEl);
@@ -3783,6 +3823,32 @@
     toolbar.appendChild(attachBtn);
     toolbar.appendChild(fileInput);
 
+    // 🔔 уведомления о непрочитанных (переключатель хранится в браузере)
+    const bell = document.createElement('button');
+    bell.type = 'button';
+    bell.className = 'chat__fmt chat__bell';
+    bell.title = 'Уведомления о новых сообщениях (звук + всплывающее окно)';
+    const renderBell = () => {
+      const on = chatNotifyOn();
+      bell.textContent = on ? '🔔' : '🔕';
+      bell.classList.toggle('is-off', !on);
+    };
+    renderBell();
+    bell.addEventListener('click', async () => {
+      const next = chatNotifyOn() ? '0' : '1';
+      try { localStorage.setItem('jetlab_chatNotify', next); } catch { /* ignore */ }
+      renderBell();
+      if (next === '1') {
+        toast('Уведомления включены');
+        if ('Notification' in window && Notification.permission === 'default') {
+          try { await Notification.requestPermission(); } catch { /* ignore */ }
+        }
+      } else {
+        toast('Уведомления выключены');
+      }
+    });
+    toolbar.appendChild(bell);
+
     const hint = document.createElement('span');
     hint.className = 'chat__hint';
     hint.textContent = 'Enter — отправить · Shift+Enter — перенос';
@@ -3804,9 +3870,66 @@
     inputRow.className = 'chat__input-row';
     inputRow.append(ta, sendBtn);
 
-    composer.append(toolbar, pendingEl, inputRow);
+    /* ---------- @упоминания сотрудников ---------- */
+    const mentionBox = document.createElement('div');
+    mentionBox.className = 'chat__mention';
+    mentionBox.hidden = true;
+    let mention = { items: [], sel: 0, at: -1 };
+
+    function closeMention() {
+      mention = { items: [], sel: 0, at: -1 };
+      mentionBox.hidden = true;
+      mentionBox.innerHTML = '';
+    }
+    function renderMention() {
+      mentionBox.innerHTML = '';
+      mention.items.forEach((u, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chat__mention-item' + (i === mention.sel ? ' is-sel' : '');
+        b.innerHTML = '<span class="chat__mention-name"></span><span class="chat__mention-role"></span>';
+        b.querySelector('.chat__mention-name').textContent = '@' + u.name;
+        b.querySelector('.chat__mention-role').textContent = u.role === 'admin' ? 'админ' : '';
+        b.addEventListener('mousedown', (e) => { e.preventDefault(); pickMention(u); });
+        mentionBox.appendChild(b);
+      });
+      mentionBox.hidden = !mention.items.length;
+    }
+    function pickMention(u) {
+      const caret = ta.selectionStart;
+      ta.value = ta.value.slice(0, mention.at) + '@' + u.name + ' ' + ta.value.slice(caret);
+      const pos = mention.at + u.name.length + 2;
+      closeMention();
+      ta.focus();
+      ta.setSelectionRange(pos, pos);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    function updateMention() {
+      const caret = ta.selectionStart;
+      const before = ta.value.slice(0, caret);
+      const m = before.match(/(^|\s)@([^\s@][^\n@]{0,40})$/);
+      if (!m) { closeMention(); return; }
+      const q = m[2].toLowerCase();
+      mention.at = caret - m[2].length - 1;
+      mention.items = (state.chatMembers || [])
+        .filter((u) => u.name.toLowerCase().includes(q)).slice(0, 6);
+      if (!mention.items.length) { closeMention(); return; }
+      if (mention.sel >= mention.items.length) mention.sel = 0;
+      renderMention();
+    }
+
+    const inputWrap = document.createElement('div');
+    inputWrap.className = 'chat__input-wrap';
+    inputWrap.append(inputRow, mentionBox);
+
+    composer.append(toolbar, pendingEl, inputWrap);
     panel.appendChild(composer);
     body.appendChild(panel);
+
+    // один раз спросить разрешение на системные уведомления
+    if (chatNotifyOn() && 'Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
 
     function renderPending() {
       pendingEl.innerHTML = '';
@@ -3847,6 +3970,7 @@
         ta.value = '';
         ta.style.height = 'auto';
         chat.pendingFiles = [];
+        closeMention();
         renderPending();
         renderChatList(listEl);
         listEl.scrollTop = listEl.scrollHeight;
@@ -3861,11 +3985,33 @@
     }
     sendBtn.addEventListener('click', send);
     ta.addEventListener('keydown', (e) => {
+      // пока открыт список @упоминаний — Enter/Tab выбирает, а не отправляет
+      if (!mentionBox.hidden && mention.items.length) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          mention.sel = (mention.sel + 1) % mention.items.length;
+          renderMention();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          mention.sel = (mention.sel + mention.items.length - 1) % mention.items.length;
+          renderMention();
+          return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          pickMention(mention.items[mention.sel]);
+          return;
+        }
+        if (e.key === 'Escape') { e.preventDefault(); closeMention(); return; }
+      }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
     });
     ta.addEventListener('input', () => {
       ta.style.height = 'auto';
       ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+      updateMention();
     });
 
     // закрытие панели эмодзи по клику вне её
@@ -3899,6 +4045,80 @@
     }, 8000);
   }
 
+  /* ---------- уведомления о непрочитанных ---------- */
+  function chatNotifyOn() {
+    try { return localStorage.getItem('jetlab_chatNotify') !== '0'; } catch { return true; }
+  }
+
+  /** Короткий двухтонный бип через WebAudio (без внешних файлов). */
+  function chatBeep() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const tone = (freq, start, dur) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.connect(g);
+        g.connect(ctx.destination);
+        o.type = 'sine';
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + start);
+        g.gain.exponentialRampToValueAtTime(0.09, ctx.currentTime + start + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + start + dur);
+        o.start(ctx.currentTime + start);
+        o.stop(ctx.currentTime + start + dur + 0.05);
+      };
+      tone(880, 0, 0.12);
+      tone(1175, 0.14, 0.16);
+      setTimeout(() => { ctx.close().catch(() => {}); }, 900);
+    } catch { /* ignore */ }
+  }
+
+  function notifyNewMessage(m) {
+    if (!m || !state.user || m.user_id === state.user.id) return;
+    if (!chatNotifyOn()) return;
+    const onChat = activeTab === 'chat' && document.visibilityState === 'visible';
+    if (onChat) return; // сообщение и так видно
+    const excerpt = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 120) || '📎 Вложение';
+    toast('Чат · ' + m.user_name + ': ' + excerpt.slice(0, 70));
+    chatBeep();
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        const myName = state.user.full_name || state.user.username;
+        const mentioned = m.text && m.text.toLowerCase().includes('@' + String(myName).toLowerCase());
+        const n = new Notification(
+          mentioned ? 'JetLab Чат — упоминание в чате' : 'JetLab Чат — ' + m.user_name,
+          { body: excerpt, icon: '/img/favicon.svg' }
+        );
+        n.onclick = () => { window.focus(); n.close(); renderTab('chat'); };
+      } catch { /* ignore */ }
+    }
+  }
+
+  /** Глобальный опрос (15 с): держит бейдж свежим на любых вкладках
+   *  и присылает уведомление о новом сообщении. */
+  function startChatNotifyPoll() {
+    if (state.chatNotifyTimer) clearInterval(state.chatNotifyTimer);
+    state.chatNotifyTimer = setInterval(async () => {
+      if (!state.user) return;
+      try {
+        const r = await api('/api/chat/unread');
+        const count = r.count || 0;
+        if (count > state.chatUnread) {
+          state.chatUnread = count;
+          updateChatBadge();
+          const last = await api('/api/chat/messages?limit=1');
+          if (last.messages && last.messages.length) notifyNewMessage(last.messages[0]);
+        } else if (count !== state.chatUnread) {
+          state.chatUnread = count; // прочитано в другом окне/вкладке
+          updateChatBadge();
+        }
+      } catch { /* ignore */ }
+    }, 15000);
+  }
+
   /* ---------- вход / выход ---------- */
   function showLogin(msg) {
     $('#app').hidden = true;
@@ -3908,6 +4128,7 @@
     token = '';
     state.user = null;
     localStorage.removeItem('jetlab_token');
+    if (state.chatNotifyTimer) { clearInterval(state.chatNotifyTimer); state.chatNotifyTimer = null; }
     closeDrawer();
     closeModal();
   }
@@ -3940,6 +4161,8 @@
     renderTab('dashboard');
     api('/api/admin/requests').then((r) => { state.requestsCache = r; updateBadge(); }).catch(() => {});
     api('/api/chat/unread').then((r) => { state.chatUnread = r.count || 0; updateChatBadge(); }).catch(() => {});
+    api('/api/chat/members').then((r) => { state.chatMembers = Array.isArray(r) ? r : []; }).catch(() => {});
+    startChatNotifyPoll();
   }
 
   function initLogin() {
