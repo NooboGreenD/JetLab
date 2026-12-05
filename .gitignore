@@ -11,3 +11,4 @@ data/*.db-shm
 tmp/
 /public_html
 data/content.json
+data/chat-files/

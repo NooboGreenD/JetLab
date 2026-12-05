@@ -217,6 +217,66 @@ async function main() {
     const linked = r.data.rows.find((t) => t.amount === 23200);
     check('связь операции с проектом обнулена (ON DELETE SET NULL)', !!linked && linked.project_id == null);
 
+    console.log('\n== Внутренний чат ==');
+    r = await req('GET', '/api/chat/messages', { token: MT });
+    check('история пуста', r.status === 200 && r.data.messages.length === 0 && r.data.has_more === false);
+
+    r = await req('POST', '/api/chat/messages', { token: MT, body: { text: '   ' } });
+    check('пустое сообщение → 400', r.status === 400);
+
+    r = await req('POST', '/api/chat/messages', { token: MT, body: { text: 'Привет, **все**!' } });
+    check('отправка сообщения', r.status === 200 && r.data.id && String(r.data.user_name).includes('Менеджер'), `got ${r.data.user_name}`);
+    const M1 = r.data.id;
+
+    const png1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    r = await req('POST', '/api/chat/messages', { token: MT, body: { text: 'Скан чека', files: [{ name: 'чек.png', mime: 'image/png', data: png1 }] } });
+    check('сообщение с вложением', r.status === 200 && r.data.attachments.length === 1 && r.data.attachments[0].filename === 'чек.png');
+    const M2 = r.data.id;
+    const CHATATT = r.data.attachments[0].id;
+
+    r = await req('POST', '/api/chat/messages', { token: MT, body: { text: 'x', files: [{ name: 'virus.exe', mime: 'application/x-msdownload', data: png1 }] } });
+    check('недопустимый тип файла → 400', r.status === 400);
+    r = await req('POST', '/api/chat/messages', { token: MT, body: { text: 'x', files: [{ name: 'big.png', mime: 'image/png', data: 'A'.repeat(4.2 * 1024 * 1024) }] } });
+    check('файл > 3 МБ → 400', r.status === 400);
+
+    r = await req('GET', '/api/chat/attachments/' + CHATATT, { token: MT });
+    check('скачивание вложения', r.status === 200);
+
+    r = await req('GET', '/api/chat/messages', { token: AT });
+    check('админ видит историю (2)', r.status === 200 && r.data.messages.length === 2, `got ${r.data.messages.length}`);
+    check('формат исходный сохранён (**…**)', r.data.messages.some((m) => m.text.includes('**все**')));
+
+    r = await req('PATCH', '/api/chat/messages/' + M1, { token: AT, body: { text: 'Хак' } });
+    check('чужое сообщение не редактируется → 403', r.status === 403);
+    r = await req('PATCH', '/api/chat/messages/' + M1, { token: MT, body: { text: 'Привет, **все**! (обновлено)' } });
+    check('автор редактирует + отметка edited', r.status === 200 && r.data.edited === true);
+
+    r = await req('POST', '/api/chat/messages', { token: AT, body: { text: 'От админа' } });
+    const M3 = r.data.id;
+    r = await req('DELETE', '/api/chat/messages/' + M3, { token: MT });
+    check('чужое сообщение не удаляется → 403', r.status === 403);
+
+    r = await req('POST', '/api/chat/read', { token: MT });
+    check('отметка «прочитано»', r.status === 200 && r.data.ok === true);
+    r = await req('GET', '/api/chat/unread', { token: MT });
+    check('непрочитанного нет (до новых)', r.status === 200 && r.data.count === 0, `got ${r.data.count}`);
+    r = await req('POST', '/api/chat/messages', { token: AT, body: { text: 'Новое после прочтения' } });
+    const M4 = r.data.id;
+    r = await req('GET', '/api/chat/unread', { token: MT });
+    check('непрочитанное: +1 от админа', r.status === 200 && r.data.count === 1, `got ${r.data.count}`);
+    r = await req('GET', '/api/chat/unread', { token: AT });
+    check('у автора без отметки —0', r.status === 200 && r.data.count === 0);
+
+    r = await req('DELETE', '/api/chat/messages/' + M2, { token: MT });
+    check('автор удаляет своё сообщение', r.status === 200);
+    r = await req('GET', '/api/chat/attachments/' + CHATATT, { token: MT });
+    check('файл вложения удалён вместе с сообщением → 404', r.status === 404);
+    r = await req('DELETE', '/api/chat/messages/' + M4, { token: AT });
+    check('админ удаляет своё', r.status === 200);
+
+    r = await req('GET', '/api/chat/messages', { token: MT });
+    check('остались M1 и M3', r.data.messages.length === 2, `got ${r.data.messages.length}`);
+
     console.log('\n== Сотрудники ==');
     r = await req('POST', '/api/crm/users', { token: AT, body: { username: 'sidorov', password: 'pass12345', role: 'manager', full_name: 'Сидоров' } });
     check('создание сотрудника', r.status === 200 && r.data.username === 'sidorov');

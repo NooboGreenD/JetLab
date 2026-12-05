@@ -12,6 +12,7 @@ const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, 
 const crmRouter = require('./crm-api');
 const financeRouter = require('./finance-api');
 const installRouter = require('./install-api');
+const chatRouter = require('./chat-api');
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -26,7 +27,9 @@ app.set('trust proxy', 'loopback');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 часов
 
-app.use(express.json({ limit: '2mb' }));
+// Лимит поднят под чат: вложения уходят base64 внутри JSON
+// (5 файлов × 3 МБ × 4/3 ≈ 20 МБ — запас при 24 МБ).
+app.use(express.json({ limit: '24mb' }));
 
 /* ---------- контент сайта (хранится в БД: site_content) ---------- */
 function readJson(file, fallback) {
@@ -235,6 +238,9 @@ app.use('/api/crm', ah(requireAuth), crmRouter);
 /* ---------- бухгалтерия и монтажные проекты ---------- */
 app.use('/api/finance', ah(requireAuth), financeRouter);
 app.use('/api/install', ah(requireAuth), installRouter);
+
+/* ---------- внутренний чат сотрудников ---------- */
+app.use('/api/chat', ah(requireAuth), chatRouter);
 
 /* ---------- статика ---------- */
 app.use('/fontsource', express.static(path.join(__dirname, 'node_modules', '@fontsource', 'montserrat')));

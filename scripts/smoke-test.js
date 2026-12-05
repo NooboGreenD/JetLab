@@ -167,6 +167,28 @@ async function testAdmin() {
       { id: 1, kind: 'work', section: 'Видеонаблюдение — работы', name: 'Монтаж уличной камеры', unit: 'точка', price_cost: 0, price_sell: 0, price_work: 800 },
       { id: 2, kind: 'material', section: 'Видеонаблюдение — оборудование', name: 'Камера уличная IP 4МП (IP67)', unit: 'шт', price_cost: 2500, price_sell: 3500, price_work: 0 },
     ] },
+    '/api/chat/unread': { body: { count: 2 } },
+    '/api/chat/read': { body: { ok: true } },
+    '/api/chat/messages': (opts) => {
+      if (opts.method === 'POST') {
+        const b = JSON.parse(opts.body);
+        return { body: {
+          id: 99, user_id: 1, user_name: 'Администратор', is_admin: true,
+          text: b.text, edited: false, edited_at: null,
+          created_at: '2026-11-30 13:00:00',
+          attachments: (b.files || []).map((f, i) => ({ id: 'att' + i, filename: f.name, mime: f.mime, size: 100 })),
+        } };
+      }
+      return { body: {
+        messages: [{
+          id: 1, user_id: 2, user_name: 'Менеджер', is_admin: false,
+          text: 'Привет, **жирный** и *курсив*\n> цитата',
+          edited: true, edited_at: '2026-11-30 12:01:00',
+          created_at: '2026-11-30 12:00:00', attachments: [],
+        }],
+        has_more: true,
+      } };
+    },
   });
 
   window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8'));
@@ -184,10 +206,11 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (21)', navCount === 21);
+  check('боковое меню: ' + navCount + ' пунктов (22)', navCount === 22);
   check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
     [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
+  check('бейдж чата = 2', d.querySelector('#badgeChat') && d.querySelector('#badgeChat').textContent === '2' && !d.querySelector('#badgeChat').hidden);
   check('пользователь в шапке', d.querySelector('#userName').textContent === 'Администратор');
 
   // сворачиваемые группы меню
@@ -204,7 +227,7 @@ async function testAdmin() {
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта:21 пункт', d.querySelectorAll('.nav-item').length === 21,
+  check('группа CRM раскрыта:22 пункта', d.querySelectorAll('.nav-item').length === 22,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
@@ -324,6 +347,44 @@ async function testAdmin() {
   check('справочник: пилюли типов', !!d.querySelector('.pill--work') && !!d.querySelector('.pill--mat'));
   check('справочник: подсказка про конструктор', d.body.textContent.includes('конструктор смет'));
 
+  // чат
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'chat').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(150);
+  check('чат: поле ввода', !!d.querySelector('.chat__input'));
+  const chatHtml = (d.querySelector('.chat__list') || {}).innerHTML || '';
+  check('чат: форматирование **жирный**', chatHtml.includes('<b>жирный</b>'));
+  check('чат: форматирование *курсив*', chatHtml.includes('<i>курсив</i>'));
+  check('чат: цитата', chatHtml.includes('<blockquote>цитата</blockquote>'));
+  check('чат: отметка «изменено»', chatHtml.includes('изменено'));
+  check('чат: бейдж сброшен после открытия', d.querySelector('#badgeChat').hidden);
+  check('чат: кнопка «показать ранее»', !!d.querySelector('.chat__older'));
+  check('чат: 5 кнопок форматирования', d.querySelectorAll('.chat__fmt[data-fmt]').length === 5,
+    `got ${d.querySelectorAll('.chat__fmt[data-fmt]').length}`);
+
+  // эмодзи-панель
+  d.querySelector('.chat__emoji-btn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(20);
+  check('чат: панель эмодзи открылась', !d.querySelector('.chat__emoji').hidden);
+  d.querySelector('.chat__emoji-item').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(20);
+  check('чат: эмодзи вставлено в поле', d.querySelector('.chat__input').value.includes('😀'));
+
+  // форматирование выделения
+  const cta = d.querySelector('.chat__input');
+  cta.value = 'слово';
+  cta.focus();
+  cta.setSelectionRange(0, 5);
+  d.querySelector('.chat__fmt[data-fmt="bold"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(20);
+  check('чат: кнопка B оборачивает выделение', cta.value === '**слово**', `got ${JSON.stringify(cta.value)}`);
+
+  // отправка (мок POST вернёт сообщение id 99)
+  d.querySelector('.chat__input-row .btn--primary').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  check('чат: сообщение отправлено и отрисовано', d.querySelectorAll('.msg').length === 2,
+    `got ${d.querySelectorAll('.msg').length}`);
+  check('чат: отправленный текст отформатирован', (d.querySelector('.chat__list').innerHTML || '').includes('<b>слово</b>'));
+
   // контент: вкладка Общее
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'settings').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);
@@ -361,7 +422,7 @@ async function testAdmin() {
   mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
   await wait(150);
   const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
-  check('менеджер: CRM + Монтаж + Финансы + Доступ (9 пунктов)', mNav.length === 9, `got ${mNav.length}`);
+  check('менеджер: CRM + Чат + Монтаж + Финансы + Доступ (10 пунктов)', mNav.length === 10, `got ${mNav.length}`);
   check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
   check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
 }
