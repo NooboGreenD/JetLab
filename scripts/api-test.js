@@ -218,6 +218,10 @@ async function main() {
     check('связь операции с проектом обнулена (ON DELETE SET NULL)', !!linked && linked.project_id == null);
 
     console.log('\n== Внутренний чат ==');
+    r = await req('GET', '/api/chat/members', { token: MT });
+    check('список сотрудников для @упоминаний', r.status === 200 && r.data.length >= 2
+      && r.data.some((u) => u.name.includes('Менеджер')) && r.data.every((u) => u.id && u.name));
+
     r = await req('GET', '/api/chat/messages', { token: MT });
     check('история пуста', r.status === 200 && r.data.messages.length === 0 && r.data.has_more === false);
 
