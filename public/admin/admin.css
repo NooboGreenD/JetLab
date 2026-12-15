@@ -19,7 +19,7 @@
   --muted2: var(--muted2);     /* приглушённый текст (подсказки, время) */
   --text2: var(--text2);      /* вторичный текст */
   --gold: #ffe800;       /* жёлтый как текст */
-  --red: #d946ef;
+  --red: #dc2626;
   --yellow: #ffe800;
   --blue: #22d3ee;
   --gray: #3a3a3a;
@@ -76,8 +76,8 @@ a { color: inherit; text-decoration: none; }
 .btn--ghost { background: transparent; color: var(--text); border-color: var(--line2); }
 .btn--ghost:hover { border-color: var(--line-h); background: var(--tint1); }
 .btn--sm { padding: 9px 18px; font-size: 13.5px; }
-.btn--danger { background: transparent; color: #f78cf5; border-color: #4a2447; }
-.btn--danger:hover { background: rgba(217,70,239,.12); border-color: var(--red); }
+.btn--danger { background: transparent; color: #ff8a83; border-color: #4a1d1d; }
+.btn--danger:hover { background: rgba(220,38,38,.12); border-color: var(--red); }
 .btn--block { width: 100%; }
 
 /* ---------- вход ---------- */
@@ -88,7 +88,7 @@ a { color: inherit; text-decoration: none; }
   justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(ellipse 70% 50% at 20% 0%, rgba(217,70,239,.08), transparent 55%),
+    radial-gradient(ellipse 70% 50% at 20% 0%, rgba(220,38,38,.08), transparent 55%),
     radial-gradient(ellipse 60% 50% at 90% 100%, rgba(34,211,238,.09), transparent 55%),
     var(--bg);
 }
@@ -103,7 +103,7 @@ a { color: inherit; text-decoration: none; }
 .login__name { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; }
 .login__card h1 { font-size: 21px; font-weight: 800; margin-bottom: 6px; }
 .login__sub { color: var(--muted); font-size: 14px; margin-bottom: 26px; }
-.login__error { color: #f78cf5; font-size: 14px; font-weight: 600; min-height: 20px; margin-bottom: 8px; }
+.login__error { color: #ff8a83; font-size: 14px; font-weight: 600; min-height: 20px; margin-bottom: 8px; }
 .login__hint {
   margin-top: 18px;
   font-size: 12.5px;
@@ -292,7 +292,7 @@ a { color: inherit; text-decoration: none; }
   transition: .15s;
 }
 .icon-btn:hover { color: var(--white); border-color: var(--line-h); background: var(--tint2); }
-.icon-btn--del:hover { color: #ff8ef2; border-color: #5c2a57; background: rgba(217,70,239,.1); }
+.icon-btn--del:hover { color: #ff8a83; border-color: #5c1f1f; background: rgba(220,38,38,.1); }
 .icon-btn:disabled { opacity: .35; cursor: default; }
 .icon-btn--edit:hover:not(:disabled) { color: var(--blue); border-color: var(--blue); background: rgba(34,211,238,.1); }
 .modal__foot { display: flex; gap: 10px; margin-top: 16px; }
@@ -756,7 +756,7 @@ a { color: inherit; text-decoration: none; }
 .task-row__text { font-size: 14.5px; font-weight: 600; color: var(--white); }
 .task-row__meta { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 .task-row.is-done .task-row__text { text-decoration: line-through; color: var(--muted2); }
-.task-row.is-overdue { border-color: #4a2447; background: #140a14; }
+.task-row.is-overdue { border-color: #4a1d1d; background: #140a14; }
 .task-row.is-overdue .task-row__meta { color: #f08ce8; }
 .task-row .icon-btn { flex-shrink: 0; }
 
@@ -1247,11 +1247,11 @@ html[data-theme='light'] .kanban__col.is-over { background: #fffbe6; }
 html[data-theme='light'] .task-row.is-overdue { border-color: #f2c4d4; background: #fdeef4; }
 html[data-theme='light'] .task-row.is-overdue .task-row__meta { color: #a21caf; }
 html[data-theme='light'] .kanban__empty { color: #a5a5ad; }
-html[data-theme='light'] .btn--danger { color: #c026d3; border-color: #f0c0d8; }
-html[data-theme='light'] .btn--danger:hover { background: rgba(217,70,239,.08); border-color: var(--red); }
+html[data-theme='light'] .btn--danger { color: #c62828; border-color: #f5cccc; }
+html[data-theme='light'] .btn--danger:hover { background: rgba(220,38,38,.08); border-color: var(--red); }
 html[data-theme='light'] .danger-zone { border-color: #f3d0da; }
-html[data-theme='light'] .login__error { color: #c026d3; }
-html[data-theme='light'] .icon-btn--del:hover { color: #c026d3; border-color: #f0a8d0; }
+html[data-theme='light'] .login__error { color: #c62828; }
+html[data-theme='light'] .icon-btn--del:hover { color: #c62828; border-color: #f3c6c6; }
 html[data-theme='light'] .money-out,
 html[data-theme='light'] .cat-head--out,
 html[data-theme='light'] .pill--out { color: #dc2626; }

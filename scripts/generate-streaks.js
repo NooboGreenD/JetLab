@@ -18,7 +18,7 @@ function mulberry32(seed) {
 }
 
 const BANDS = [
-  { id: 'red', cx: 0.155, hw: 0.085, hue: 315, sat: 100, light: [34, 56], hot: '#f075e8', hotLight: '#d946ef' },
+  { id: 'red', cx: 0.155, hw: 0.085, hue: 0, sat: 100, light: [34, 56], hot: '#ff5248', hotLight: '#ff3d33' },
   { id: 'yellow', cx: 0.35, hw: 0.075, hue: 49, sat: 100, light: [46, 66], hot: '#fff37a', hotLight: '#d9b400' },
   { id: 'white', cx: 0.545, hw: 0.075, hue: 0, sat: 0, light: [66, 96], hot: '#ffffff', hotLight: '#141416', lightLight: [30, 62] },
   { id: 'blue', cx: 0.775, hw: 0.1, hue: 190, sat: 100, light: [42, 62], hot: '#6adff5', hotLight: '#0e9dc4' },

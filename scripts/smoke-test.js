@@ -92,6 +92,10 @@ async function testMainPage() {
     /color-scheme:\s*light/.test(siteCss) && /--bg:\s*#ffffff/.test(siteCss)
     && !/--bg:\s*#070707/.test(siteCss));
   check('логотип: серая полоса стала чёрной', /--gray:\s*#101013/.test(siteCss));
+  const streaksSvg = fs.readFileSync(path.join(__dirname, '..', 'public', 'img', 'streaks.svg'), 'utf8');
+  check('логотип и фон: розовый → красный',
+    /--red:\s*#dc2626/.test(siteCss)
+    && streaksSvg.includes('hsl(0 100%') && !streaksSvg.includes('hsl(315'));
   check('фон: слой штрихов с дрейфом от прокрутки',
     siteCss.includes('body::before') && siteCss.includes('--bg-shift'));
 
