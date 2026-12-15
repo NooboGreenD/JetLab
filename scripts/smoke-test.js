@@ -85,6 +85,25 @@ async function testMainPage() {
   check('секции отзывов и вопросов убраны',
     !d.querySelector('#reviews') && !d.querySelector('#faq')
     && ![...d.querySelectorAll('a')].some((a) => a.hash === '#reviews' || a.hash === '#faq'));
+
+  // светлая тема и анимированный фон (читаем палитру из файла стилей)
+  const siteCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+  check('палитра: светлая тема сайта',
+    /color-scheme:\s*light/.test(siteCss) && /--bg:\s*#ffffff/.test(siteCss)
+    && !/--bg:\s*#070707/.test(siteCss));
+  check('логотип: серая полоса стала чёрной', /--gray:\s*#101013/.test(siteCss));
+  check('фон: слой штрихов с дрейфом от прокрутки',
+    siteCss.includes('body::before') && siteCss.includes('--bg-shift'));
+
+  // параллакс при прокрутке
+  Object.defineProperty(window, 'scrollY', { value: 600, configurable: true });
+  window.dispatchEvent(new window.Event('scroll'));
+  await wait(60);
+  check('параллакс: штрихи героя сдвигаются при прокрутке',
+    (d.querySelector('.hero__streaks').style.transform || '').includes('210'),
+    `got ${d.querySelector('.hero__streaks').style.transform}`);
+  check('параллакс: общий фон дрейфует (CSS-переменная)',
+    d.documentElement.style.getPropertyValue('--bg-shift') !== '');
   check('селект формы заявки', d.querySelectorAll('#formService option').length === content.requestForm.services.length);
   check('SEO title подставлен', d.title === content.seo.title);
 

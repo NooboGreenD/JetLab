@@ -207,6 +207,29 @@
     });
   }
 
+  /* ---------- параллакс: штрихи живут при прокрутке ---------- */
+  function initParallax() {
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) return;
+    const hero = document.querySelector('.hero__streaks');
+    let ticking = false;
+    const update = () => {
+      ticking = false;
+      const y = window.scrollY || 0;
+      // штрихи героя отстают от скролла — глубина первого экрана
+      if (hero) hero.style.transform = 'translate3d(0,' + (y * 0.35).toFixed(1) + 'px,0)';
+      // общий фоновый слой страницы: плавный дрейф ±48px по синусоиде
+      document.documentElement.style.setProperty('--bg-shift', (Math.sin(y / 700) * 48).toFixed(1) + 'px');
+    };
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(update);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    update();
+  }
+
   /* ---------- UI: шапка, меню, анимации ---------- */
   function initUi() {
     const header = $('#header');
@@ -231,6 +254,7 @@
       });
     }, { threshold: 0.12, rootMargin: '0px 0px -40px' });
     document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+    initParallax();
   }
 
   function observeReveals() {
