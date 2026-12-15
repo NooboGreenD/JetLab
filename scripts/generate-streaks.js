@@ -18,17 +18,27 @@ function mulberry32(seed) {
 }
 
 const BANDS = [
-  { id: 'red', cx: 0.155, hw: 0.085, hue: 315, sat: 100, light: [34, 56], hot: '#f075e8' },
-  { id: 'yellow', cx: 0.35, hw: 0.075, hue: 49, sat: 100, light: [46, 66], hot: '#fff37a' },
-  { id: 'white', cx: 0.545, hw: 0.075, hue: 0, sat: 0, light: [66, 96], hot: '#ffffff' },
-  { id: 'blue', cx: 0.775, hw: 0.1, hue: 190, sat: 100, light: [42, 62], hot: '#6adff5' },
+  { id: 'red', cx: 0.155, hw: 0.085, hue: 315, sat: 100, light: [34, 56], hot: '#f075e8', hotLight: '#d946ef' },
+  { id: 'yellow', cx: 0.35, hw: 0.075, hue: 49, sat: 100, light: [46, 66], hot: '#fff37a', hotLight: '#d9b400' },
+  { id: 'white', cx: 0.545, hw: 0.075, hue: 0, sat: 0, light: [66, 96], hot: '#ffffff', hotLight: '#141416', lightLight: [30, 62] },
+  { id: 'blue', cx: 0.775, hw: 0.1, hue: 190, sat: 100, light: [42, 62], hot: '#6adff5', hotLight: '#0e9dc4' },
 ];
 
-function genStreaks({ W, H, seed, lineCount, title }) {
+/* Светлая тема сайта: белый фон — «нейтральная» полоса становится тёмной,
+   глитч-надрезы белые, горячие линии контрастнее. */
+function lightBand(b) {
+  return Object.assign({}, b, {
+    light: b.lightLight || b.light,
+    hot: b.hotLight || b.hot,
+  });
+}
+
+function genStreaks({ W, H, seed, lineCount, title, light = true }) {
   const rnd = mulberry32(seed);
   const parts = [];
+  const bands = light ? BANDS.map(lightBand) : BANDS;
 
-  for (const band of BANDS) {
+  for (const band of bands) {
     const cx = band.cx * W;
     const hw = band.hw * W;
     const n = Math.round(lineCount * (band.hw / 0.085));
@@ -86,13 +96,13 @@ function genStreaks({ W, H, seed, lineCount, title }) {
       const y = rnd() * H;
       const w = 2 + rnd() * 34;
       const h = 1 + rnd() * 14;
-      parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="#000" opacity="${(0.55 + rnd() * 0.45).toFixed(2)}"/>`);
+      parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${light ? '#ffffff' : '#000'}" opacity="${(0.55 + rnd() * 0.45).toFixed(2)}"/>`);
     }
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">
 <title>${title}</title>
-<rect width="${W}" height="${H}" fill="#050505"/>
+<rect width="${W}" height="${H}" fill="${light ? '#ffffff' : '#050505'}"/>
 <g>${parts.join('\n')}</g>
 </svg>`;
   return svg;

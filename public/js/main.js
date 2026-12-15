@@ -18,7 +18,7 @@
     windows: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5l8-1.2v7.2H3V5.5zM13 4l8-1.2v7.4H13V4zM3 12.5h8v7.2L3 18.5v-6zM13 12.5h8v7.4L13 18.7v-6.2z"/></svg>',
     database: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>',
   };
-  const ACCENTS = ['var(--red)', 'var(--yellow)', 'var(--white)', 'var(--blue)'];
+  const ACCENTS = ['var(--red)', 'var(--gold)', 'var(--ink)', 'var(--blue-ink)'];
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -137,38 +137,6 @@
         <div class="stat__value">${esc(s.value)}</div>
         <div class="stat__label">${esc(s.label)}</div>
       </div>`).join('');
-  }
-
-  function renderReviews(list) {
-    const grid = $('#reviewsGrid');
-    if (!grid) return;
-    grid.innerHTML = (list || []).map((r) => {
-      const initial = (r.name || '?').trim().charAt(0).toUpperCase();
-      const stars = '★'.repeat(Math.min(5, Math.max(1, Number(r.rating) || 5)));
-      return `
-      <article class="review reveal">
-        <div class="review__quote" aria-hidden="true">”</div>
-        <div class="review__stars" title="${esc(r.rating)} из 5">${stars}</div>
-        <p class="review__text">${esc(r.text)}</p>
-        <div class="review__author">
-          <div class="review__avatar">${esc(initial)}</div>
-          <div>
-            <div class="review__name">${esc(r.name)}</div>
-            <div class="review__meta">${esc(r.place || '')}${r.date ? ' · ' + esc(r.date) : ''}</div>
-          </div>
-        </div>
-      </article>`;
-    }).join('');
-  }
-
-  function renderFaq(list) {
-    const el = $('#faqList');
-    if (!el) return;
-    el.innerHTML = (list || []).map((f, i) => `
-      <details class="faq__item reveal"${i === 0 ? ' open' : ''}>
-        <summary>${esc(f.q)}</summary>
-        <div class="faq__answer">${esc(f.a)}</div>
-      </details>`).join('');
   }
 
   function renderMessengers(settings) {
@@ -294,8 +262,6 @@
       renderPrices(content.prices);
       renderProcess(content.process);
       renderStats(content.about?.stats);
-      renderReviews(content.reviews);
-      renderFaq(content.faq);
       renderMessengers(content.settings || {});
       renderMap(content.contacts || {}, content.settings || {});
       renderFormSelect(content.requestForm?.services);
