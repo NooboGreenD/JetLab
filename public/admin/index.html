@@ -12,6 +12,13 @@
   <link rel="stylesheet" href="/fontsource/800.css">
   <link rel="stylesheet" href="/fontsource/900.css">
   <link rel="stylesheet" href="/admin/admin.css">
+  <script>
+    /* тема до первой отрисовки — без «мигания» */
+    try {
+      document.documentElement.dataset.theme =
+        localStorage.getItem('jetlab_theme') === 'light' ? 'light' : 'dark';
+    } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+  </script>
 </head>
 <body>
 
@@ -49,6 +56,10 @@
         <span class="topbar__label">админ-панель</span>
       </div>
       <div class="topbar__actions">
+        <div class="theme-switch" id="themeSwitch" role="group" aria-label="Тема оформления">
+          <button type="button" class="theme-switch__btn" data-theme-set="dark">🌙 Тёмная</button>
+          <button type="button" class="theme-switch__btn" data-theme-set="light">☀️ Светлая</button>
+        </div>
         <div class="topbar__user">
           <span class="topbar__user-name" id="userName">—</span>
           <span class="topbar__user-role" id="userRole">—</span>

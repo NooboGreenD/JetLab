@@ -227,25 +227,6 @@
           { k: 'text', l: 'Описание', t: 'textarea' },
         ]},
     ]},
-    { id: 'reviews', title: 'Отзывы', subtitle: 'Отзывы клиентов', sections: [
-      { type: 'list', key: 'reviews', title: 'Отзывы', add: 'Добавить отзыв',
-        make: () => ({ name: 'Имя клиента', place: 'Псков', date: '', rating: 5, text: '' }),
-        itemFields: [
-          { k: 'name', l: 'Имя', t: 'text' },
-          { k: 'place', l: 'Город', t: 'text' },
-          { k: 'date', l: 'Дата', t: 'text' },
-          { k: 'rating', l: 'Оценка (1–5)', t: 'number' },
-          { k: 'text', l: 'Текст отзыва', t: 'textarea' },
-        ]},
-    ]},
-    { id: 'faq', title: 'Вопросы', subtitle: 'Частые вопросы (FAQ)', sections: [
-      { type: 'list', key: 'faq', title: 'Вопросы', add: 'Добавить вопрос',
-        make: () => ({ q: 'Новый вопрос?', a: 'Ответ на вопрос.' }),
-        itemFields: [
-          { k: 'q', l: 'Вопрос', t: 'text' },
-          { k: 'a', l: 'Ответ', t: 'textarea' },
-        ]},
-    ]},
     { id: 'contacts', title: 'Контакты и форма', subtitle: 'Контактный блок и форма заявки', sections: [
       { type: 'object', key: 'contacts', title: 'Контакты', fields: [
         { k: 'title', l: 'Заголовок раздела', t: 'text' },
@@ -4192,11 +4173,31 @@
     });
   }
 
+  /* ---------- тема оформления: тёмная (по умолчанию) / светлая как на сайте ---------- */
+  const THEME_KEY = 'jetlab_theme';
+  const getTheme = () => { try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } };
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    $$('.theme-switch__btn').forEach((b) => b.classList.toggle('is-active', b.dataset.themeSet === t));
+  }
+  function initTheme() {
+    applyTheme(getTheme());
+    const sw = $('#themeSwitch');
+    if (!sw) return;
+    sw.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-theme-set]');
+      if (!btn) return;
+      try { localStorage.setItem(THEME_KEY, btn.dataset.themeSet); } catch { /* ignore */ }
+      applyTheme(btn.dataset.themeSet);
+    });
+  }
+
   /* ---------- старт ---------- */
   let inited = false;
   function init() {
     if (inited) return;
     inited = true;
+    initTheme();
     initLogin();
 
     $('#saveBtn').addEventListener('click', saveContent);

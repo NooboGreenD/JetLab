@@ -82,8 +82,9 @@ async function testMainPage() {
   check('строки прайса', d.querySelectorAll('.price-row').length === content.prices.reduce((n, c) => n + c.items.length, 0));
   check('этапы работы', d.querySelectorAll('.step').length === content.process.length);
   check('статистика', d.querySelectorAll('.stat').length === content.about.stats.length);
-  check('отзывы', d.querySelectorAll('.review').length === content.reviews.length);
-  check('FAQ', d.querySelectorAll('.faq__item').length === content.faq.length);
+  check('секции отзывов и вопросов убраны',
+    !d.querySelector('#reviews') && !d.querySelector('#faq')
+    && ![...d.querySelectorAll('a')].some((a) => a.hash === '#reviews' || a.hash === '#faq'));
   check('селект формы заявки', d.querySelectorAll('#formService option').length === content.requestForm.services.length);
   check('SEO title подставлен', d.title === content.seo.title);
 
@@ -210,12 +211,27 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (22)', navCount === 22);
+  check('боковое меню: ' + navCount + ' пунктов (20)', navCount === 20);
   check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
     [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
   check('бейдж чата = 2', d.querySelector('#badgeChat') && d.querySelector('#badgeChat').textContent === '2' && !d.querySelector('#badgeChat').hidden);
   check('пользователь в шапке', d.querySelector('#userName').textContent === 'Администратор');
+  check('вкладок «Отзывы» и «Вопросы» нет',
+    ![...d.querySelectorAll('.nav-item')].some((b) => /Отзыв|Вопрос/.test(b.textContent)));
+
+  // переключатель тем: тёмная по умолчанию, светлая — как на сайте
+  check('переключатель темы в шапке', !!d.querySelector('#themeSwitch')
+    && d.querySelectorAll('.theme-switch__btn').length === 2);
+  check('тема по умолчанию тёмная', d.documentElement.dataset.theme === 'dark');
+  d.querySelector('[data-theme-set="light"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  check('тема переключена на светлую и сохранена',
+    d.documentElement.dataset.theme === 'light'
+    && window.localStorage.getItem('jetlab_theme') === 'light'
+    && d.querySelector('[data-theme-set="light"]').classList.contains('is-active'));
+  d.querySelector('[data-theme-set="dark"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  check('тема возвращена в тёмную',
+    d.documentElement.dataset.theme === 'dark' && window.localStorage.getItem('jetlab_theme') === 'dark');
 
   // сворачиваемые группы меню
   const clickGroup = async (name) => {
@@ -224,14 +240,14 @@ async function testAdmin() {
     await wait(30);
   };
   await clickGroup('CRM');
-  check('группа CRM свёрнута:16 пунктов', d.querySelectorAll('.nav-item').length === 16,
+  check('группа CRM свёрнута: 14 пунктов', d.querySelectorAll('.nav-item').length === 14,
     `got ${d.querySelectorAll('.nav-item').length}`);
   check('состояние группы в localStorage',
     (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта:22 пункта', d.querySelectorAll('.nav-item').length === 22,
+  check('группа CRM раскрыта: 20 пунктов', d.querySelectorAll('.nav-item').length === 20,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
