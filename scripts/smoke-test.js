@@ -96,6 +96,14 @@ async function testMainPage() {
   check('логотип и фон: розовый → красный',
     /--red:\s*#dc2626/.test(siteCss)
     && streaksSvg.includes('hsl(0 100%') && !streaksSvg.includes('hsl(315'));
+  check('бирюзовый → синий (палитра и фон)',
+    /--blue:\s*#2563eb/.test(siteCss) && /--blue-ink:\s*#1d4ed8/.test(siteCss)
+    && streaksSvg.includes('hsl(217') && !streaksSvg.includes('hsl(190'));
+  check('серые блоки главной полупрозрачны',
+    /color-mix\(in srgb, var\(--bg-alt\) 80%, transparent\)/.test(siteCss)
+    && siteCss.includes('rgba(250,250,251,.85)')   // бегущая строка
+    && siteCss.includes('rgba(245,245,247,.88)')   // подвал
+    && siteCss.includes('rgba(247,247,249,.85)')); // блок «О компании»
   check('фон: слой штрихов с дрейфом от прокрутки',
     siteCss.includes('body::before') && siteCss.includes('--bg-shift'));
 

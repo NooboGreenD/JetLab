@@ -30,7 +30,7 @@
   };
 
   const STAGES = [
-    { id: 'new', name: 'Новые', color: '#22d3ee' },
+    { id: 'new', name: 'Новые', color: '#3b82f6' },
     { id: 'diagnosis', name: 'Диагностика', color: '#ffe800' },
     { id: 'approval', name: 'Согласование', color: '#ff9a00' },
     { id: 'work', name: 'В работе', color: '#d946ef' },
@@ -2181,7 +2181,7 @@
     { id: 'other', name: 'Прочий монтаж' },
   ];
   const INSTALL_STATUSES = [
-    { id: 'plan', name: 'Планируется', color: '#22d3ee' },
+    { id: 'plan', name: 'Планируется', color: '#3b82f6' },
     { id: 'work', name: 'В работе', color: '#ffe800' },
     { id: 'done', name: 'Сдан', color: '#3ddc84' },
     { id: 'cancelled', name: 'Отменён', color: '#8a8a92' },
@@ -3394,7 +3394,7 @@
     '💡', '🎉', '🎯', '📌', '📎', '⏰', '☎️', '🖥️',
     '🔧', '🧹', '🧰', '📦', '✍️', '📝', '⭐', '❤️',
   ];
-  const AVATAR_COLORS = ['#f78cf5', '#22d3ee', '#ffe800', '#3ddc84'];
+  const AVATAR_COLORS = ['#f78cf5', '#3b82f6', '#ffe800', '#3ddc84'];
 
   const fileToBase64 = (f) => new Promise((res, rej) => {
     const r = new FileReader();
