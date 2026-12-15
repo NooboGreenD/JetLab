@@ -99,11 +99,13 @@ async function testMainPage() {
   check('бирюзовый → синий (палитра и фон)',
     /--blue:\s*#2563eb/.test(siteCss) && /--blue-ink:\s*#1d4ed8/.test(siteCss)
     && streaksSvg.includes('hsl(217') && !streaksSvg.includes('hsl(190'));
-  check('серые блоки главной полупрозрачны',
-    /color-mix\(in srgb, var\(--bg-alt\) 80%, transparent\)/.test(siteCss)
-    && siteCss.includes('rgba(250,250,251,.85)')   // бегущая строка
-    && siteCss.includes('rgba(245,245,247,.88)')   // подвал
-    && siteCss.includes('rgba(247,247,249,.85)')); // блок «О компании»
+  check('серые зоны — матовое стекло (frosted glass)',
+    /\.section--alt \{[^}]*backdrop-filter: blur\(16px\)/.test(siteCss)
+    && /\.marquee \{[^}]*backdrop-filter: blur\(14px\)/.test(siteCss)
+    && /\.footer \{[^}]*backdrop-filter: blur\(16px\)/.test(siteCss)
+    && /\.about__panel \{[^}]*backdrop-filter: blur\(14px\)/.test(siteCss)
+    && /\.map \{[^}]*backdrop-filter: blur\(14px\)/.test(siteCss)
+    && siteCss.includes('rgba(245,245,247,.55)')); // секции: дымка, а не плотный серый
   check('фон: слой штрихов с дрейфом от прокрутки',
     siteCss.includes('body::before') && siteCss.includes('--bg-shift'));
 

@@ -324,7 +324,9 @@ ul { list-style: none; }
 .marquee {
   overflow: hidden;
   border-block: 1px solid var(--line);
-  background: rgba(250,250,251,.85);
+  background: rgba(250,250,251,.6);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
   padding: 15px 0;
 }
 .marquee__track {
@@ -358,7 +360,12 @@ ul { list-style: none; }
 
 /* ---------- секции ---------- */
 .section { padding: 96px 0; position: relative; }
-.section--alt { background: color-mix(in srgb, var(--bg-alt) 80%, transparent); }
+/* матовое стекло: серые зоны главной с размытием фоновых штрихов */
+.section--alt {
+  background: rgba(245,245,247,.55);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+}
 .section__head { text-align: center; margin-bottom: 54px; display: flex; flex-direction: column; align-items: center; }
 .section__head--left { text-align: left; align-items: flex-start; }
 .section__title {
@@ -619,9 +626,12 @@ ul { list-style: none; }
 .stat:nth-child(4) .stat__value { color: var(--blue-ink); }
 .stat__label { font-size: 13px; color: var(--muted); margin-top: 6px; font-weight: 600; }
 .about__panel {
-  background: linear-gradient(145deg, rgba(247,247,249,.85), rgba(240,240,243,.85));
-  border: 1px solid var(--line);
+  background: linear-gradient(145deg, rgba(255,255,255,.66), rgba(255,255,255,.4));
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(255,255,255,.75);
   border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(16,16,19,.07), inset 0 1px 0 rgba(255,255,255,.9);
   padding: 30px 28px;
 }
 .about__panel-bars { display: flex; gap: 6px; margin-bottom: 16px; }
@@ -685,8 +695,11 @@ ul { list-style: none; }
 .map {
   border-radius: var(--radius);
   overflow: hidden;
-  border: 1px solid var(--line);
-  background: var(--bg-card);
+  border: 1px solid rgba(255,255,255,.75);
+  background: rgba(255,255,255,.55);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: 0 12px 32px rgba(16,16,19,.06), inset 0 1px 0 rgba(255,255,255,.9);
   min-height: 220px;
   position: relative;
 }
@@ -703,8 +716,8 @@ ul { list-style: none; }
   font-weight: 700;
   color: var(--ink);
   background:
-    linear-gradient(rgba(244,244,246,.85), rgba(244,244,246,.85)) padding-box,
-    repeating-linear-gradient(45deg, rgba(236,236,239,.55) 0 12px, rgba(246,246,248,.55) 12px 24px);
+    linear-gradient(rgba(244,244,246,.5), rgba(244,244,246,.5)) padding-box,
+    repeating-linear-gradient(45deg, rgba(236,236,239,.4) 0 12px, rgba(246,246,248,.4) 12px 24px);
 }
 .map__pin {
   width: 18px; height: 18px;
@@ -780,7 +793,13 @@ ul { list-style: none; }
 }
 
 /* ---------- подвал ---------- */
-.footer { background: rgba(245,245,247,.88); border-top: 1px solid var(--line); padding: 46px 0 30px; }
+.footer {
+  background: rgba(245,245,247,.6);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  border-top: 1px solid var(--line);
+  padding: 46px 0 30px;
+}
 .footer__inner {
   display: flex;
   justify-content: space-between;
