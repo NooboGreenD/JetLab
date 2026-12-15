@@ -7,8 +7,8 @@
   --bg-alt: #f5f5f7;
   --bg-card: #ffffff;
   --line: #dddde3;
-  --red: #d946ef;
-  --red-ink: #b81d9e;   /* мелкий красный текст на белом */
+  --red: #dc2626;
+  --red-ink: #b91c1c;   /* мелкий красный текст на белом */
   --yellow: #ffe800;
   --gold: #8a7600;      /* жёлтый как текст на белом */
   --blue: #22d3ee;
@@ -567,7 +567,7 @@ ul { list-style: none; }
   background-clip: text;
   color: transparent;
 }
-.step:nth-child(1) .step__num { background: linear-gradient(180deg, var(--red), #86198f); -webkit-background-clip: text; background-clip: text; }
+.step:nth-child(1) .step__num { background: linear-gradient(180deg, var(--red), #7f1d1d); -webkit-background-clip: text; background-clip: text; }
 .step:nth-child(2) .step__num { background: linear-gradient(180deg, #d4b800, #8a7a00); -webkit-background-clip: text; background-clip: text; }
 .step:nth-child(3) .step__num { background: linear-gradient(180deg, var(--ink), #6a6a6e); -webkit-background-clip: text; background-clip: text; }
 .step:nth-child(4) .step__num { background: linear-gradient(180deg, #35c6e0, #0e7490); -webkit-background-clip: text; background-clip: text; }
@@ -632,7 +632,7 @@ ul { list-style: none; }
 .section--contacts {
   background:
     radial-gradient(ellipse 60% 40% at 85% 10%, rgba(34,211,238,.07), transparent 60%),
-    radial-gradient(ellipse 50% 40% at 10% 90%, rgba(217,70,239,.06), transparent 60%),
+    radial-gradient(ellipse 50% 40% at 10% 90%, rgba(220,38,38,.06), transparent 60%),
     transparent;
 }
 .contacts {
@@ -711,7 +711,7 @@ ul { list-style: none; }
   background: var(--red);
   border-radius: 50% 50% 50% 0;
   transform: rotate(-45deg);
-  box-shadow: 0 0 0 6px rgba(217,70,239,.2);
+  box-shadow: 0 0 0 6px rgba(220,38,38,.2);
 }
 .contacts__directions { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
 
