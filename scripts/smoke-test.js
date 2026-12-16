@@ -81,7 +81,16 @@ async function testMainPage() {
   check('цены: вкладки и панели', d.querySelectorAll('.prices__tab').length === content.prices.length && d.querySelectorAll('.price-panel').length === content.prices.length);
   check('строки прайса', d.querySelectorAll('.price-row').length === content.prices.reduce((n, c) => n + c.items.length, 0));
   check('этапы работы', d.querySelectorAll('.step').length === content.process.length);
-  check('статистика', d.querySelectorAll('.stat').length === content.about.stats.length);
+  check('блок «О компании» переехал с главной', !d.querySelector('#about') && !d.querySelector('#statsGrid'));
+  const proc = d.querySelector('#process');
+  const adv = d.querySelector('#advantages');
+  const hero = d.querySelector('.hero');
+  check('«Как мы работаем» — сразу под главным блоком',
+    !!(hero && proc && adv)
+    && !!(hero.compareDocumentPosition(proc) & 4 /* DOCUMENT_POSITION_FOLLOWING */)
+    && !!(proc.compareDocumentPosition(adv) & 4 /* DOCUMENT_POSITION_FOLLOWING */));
+  check('ссылка «О нас» ведёт на /about.html',
+    [...d.querySelectorAll('a')].filter((a) => a.getAttribute('href') === '/about.html').length >= 2);
   check('секции отзывов и вопросов убраны',
     !d.querySelector('#reviews') && !d.querySelector('#faq')
     && ![...d.querySelectorAll('a')].some((a) => a.hash === '#reviews' || a.hash === '#faq'));
@@ -141,6 +150,30 @@ async function testMainPage() {
   await wait(80);
   check('форма отправляет данные', posted && posted.name === 'Иван');
   check('сообщение об успехе', d.querySelector('#formStatus').classList.contains('is-ok'));
+}
+
+async function testAboutPage() {
+  console.log('\n== Отдельная страница /about.html ==');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'about.html'), 'utf8');
+  const dom = new JSDOM(html, { url: 'http://localhost/about.html', runScripts: 'outside-only', pretendToBeVisual: true });
+  const { window } = dom;
+  window.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { this.cb([{ target: el }]); } disconnect() {} unobserve() {} };
+  window.fetch = makeFetch({
+    '/api/content': { body: content },
+    '/api/reviews': { body: [] },
+    '/api/settings': { body: {} },
+  });
+  window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'js/main.js'), 'utf8'));
+  window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+  await wait(120);
+  const d = window.document;
+
+  check('H1 — заголовок about.title', (d.querySelector('.hero__title') || {}).textContent === content.about.title);
+  check('тексты о компании на месте', d.querySelectorAll('.about__body p').length >= 2);
+  check('статистика переехала сюда', d.querySelectorAll('.stat').length === content.about.stats.length);
+  const cta = d.querySelector('.about__panel .btn');
+  check('CTA ведёт на главную #contacts', !!cta && cta.getAttribute('href') === '/#contacts');
+  check('шапка и бургер страницы', !!d.querySelector('#header') && !!d.querySelector('#burger'));
 }
 
 async function testAdmin() {
@@ -509,6 +542,7 @@ async function testAdmin() {
 
 (async () => {
   await testMainPage();
+  await testAboutPage();
   await testAdmin();
   console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nВсе проверки пройдены ✓');
   process.exit(failed ? 1 : 0);
