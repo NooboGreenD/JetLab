@@ -738,9 +738,182 @@ ALTER TABLE users_mig RENAME TO users;`);
   }
 }
 
+/* ---------- Итерация И1: сервисный центр (ремонт) ---------- */
+const SQLITE_REPAIR_DDL = `
+CREATE TABLE IF NOT EXISTS repair_statuses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#8a8a92',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS repair_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  number TEXT NOT NULL UNIQUE,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
+  unit_type TEXT NOT NULL DEFAULT '',
+  manufacturer TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  serial TEXT NOT NULL DEFAULT '',
+  complaint TEXT NOT NULL DEFAULT '',
+  diagnosis TEXT NOT NULL DEFAULT '',
+  engineer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  price INTEGER NOT NULL DEFAULT 0,
+  price_approved INTEGER NOT NULL DEFAULT 0,
+  due_date TEXT,
+  warranty_until TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS repair_parts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES repair_orders(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  qty REAL NOT NULL DEFAULT 1,
+  price INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS repair_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES repair_orders(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'note',
+  text TEXT NOT NULL DEFAULT '',
+  from_status TEXT,
+  to_status TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_repair_orders_status ON repair_orders(status);
+CREATE INDEX IF NOT EXISTS idx_repair_orders_client ON repair_orders(client_id);
+CREATE INDEX IF NOT EXISTS idx_repair_events_order ON repair_events(order_id);
+`;
+
+const MYSQL_REPAIR_DDL = `
+CREATE TABLE IF NOT EXISTS repair_statuses (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(32) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  color VARCHAR(16) NOT NULL DEFAULT '#8a8a92',
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_repair_statuses_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS repair_orders (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  number VARCHAR(16) NOT NULL,
+  client_id INT NOT NULL,
+  deal_id INT NULL,
+  unit_type VARCHAR(64) NOT NULL DEFAULT '',
+  manufacturer VARCHAR(64) NOT NULL DEFAULT '',
+  model VARCHAR(128) NOT NULL DEFAULT '',
+  serial VARCHAR(64) NOT NULL DEFAULT '',
+  complaint TEXT NOT NULL,
+  diagnosis TEXT NOT NULL,
+  engineer_id INT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'new',
+  price INT NOT NULL DEFAULT 0,
+  price_approved INT NOT NULL DEFAULT 0,
+  due_date DATE NULL,
+  warranty_until DATE NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  closed_at DATETIME NULL,
+  UNIQUE KEY uq_repair_orders_number (number),
+  KEY idx_repair_orders_status (status),
+  KEY idx_repair_orders_client (client_id),
+  CONSTRAINT fk_repair_orders_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE,
+  CONSTRAINT fk_repair_orders_deal FOREIGN KEY (deal_id) REFERENCES deals (id) ON DELETE SET NULL,
+  CONSTRAINT fk_repair_orders_engineer FOREIGN KEY (engineer_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS repair_parts (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  order_id INT NOT NULL,
+  name VARCHAR(300) NOT NULL,
+  qty DOUBLE NOT NULL DEFAULT 1,
+  price INT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_repair_parts_order (order_id),
+  CONSTRAINT fk_repair_parts_order FOREIGN KEY (order_id) REFERENCES repair_orders (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS repair_events (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  order_id INT NOT NULL,
+  user_id INT NULL,
+  kind VARCHAR(16) NOT NULL DEFAULT 'note',
+  text TEXT NOT NULL,
+  from_status VARCHAR(32) NULL,
+  to_status VARCHAR(32) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_repair_events_order (order_id),
+  CONSTRAINT fk_repair_events_order FOREIGN KEY (order_id) REFERENCES repair_orders (id) ON DELETE CASCADE,
+  CONSTRAINT fk_repair_events_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+`;
+
+// 12 статусов из бизнес-ТЗ (настраиваются администратором)
+const SEED_REPAIR_STATUSES = [
+  ['new', 'Новая заявка', '#3b82f6', 1],
+  ['accepted', 'Принята', '#0ea5e9', 2],
+  ['wait_diag', 'Ожидает диагностики', '#ffe800', 3],
+  ['diagnosis', 'На диагностике', '#f59e0b', 4],
+  ['wait_approval', 'Ожидает согласования', '#ff9a00', 5],
+  ['wait_parts', 'Ожидает запчастей', '#a855f7', 6],
+  ['repair', 'В ремонте', '#d946ef', 7],
+  ['testing', 'На тестировании', '#14b8a6', 8],
+  ['ready', 'Готова к выдаче', '#22c55e', 9],
+  ['issued', 'Выдана', '#3ddc84', 10],
+  ['closed', 'Закрыта', '#8a8a92', 11],
+  ['cancelled', 'Отменена', '#ef4444', 12],
+];
+
+// Какие роли получают права на ремонт поверх уже засеянных (v2)
+const REPAIR_ROLE_PERMS = {
+  manager: ['repair.view', 'repair.create', 'repair.update'],
+  service_head: ['repair.view', 'repair.create', 'repair.update'],
+  sales_manager: ['repair.view', 'repair.create'],
+  service_manager: ['repair.view', 'repair.create', 'repair.update'],
+  service_engineer: ['repair.view', 'repair.create', 'repair.update'],
+  field_engineer: ['repair.view', 'repair.create', 'repair.update'],
+  accountant: ['repair.view'],
+  supply: ['repair.view'],
+  storekeeper: ['repair.view'],
+};
+
+async function migrateRepair() {
+  await backend.exec(driver === 'mysql' ? MYSQL_REPAIR_DDL : SQLITE_REPAIR_DDL);
+
+  for (const [code, name, color, sort] of SEED_REPAIR_STATUSES) {
+    const exists = await db.prepare('SELECT id FROM repair_statuses WHERE code = ?').get(code);
+    if (!exists) {
+      await db.prepare('INSERT INTO repair_statuses (code, name, color, sort_order) VALUES (?,?,?,?)')
+        .run(code, name, color, sort);
+    }
+  }
+
+  // расширение прав существующих ролей (идемпотентно: добавляем только недостающие)
+  for (const [roleCode, perms] of Object.entries(REPAIR_ROLE_PERMS)) {
+    const role = await db.prepare('SELECT permissions FROM roles WHERE code = ?').get(roleCode);
+    if (!role) continue;
+    let list;
+    try { list = JSON.parse(role.permissions); } catch { list = []; }
+    if (!Array.isArray(list) || list.includes('*')) continue;
+    const add = perms.filter((p) => !list.includes(p));
+    if (add.length) {
+      await db.prepare('UPDATE roles SET permissions = ? WHERE code = ?')
+        .run(JSON.stringify([...list, ...add]), roleCode);
+    }
+  }
+  invalidateRoles();
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
+  { v: 3, name: 'repair_service_center', up: migrateRepair },
 ];
 
 async function runMigrations() {
