@@ -10,8 +10,8 @@ const contentPath = fs.existsSync(path.join(__dirname, '..', 'data', 'content.js
   : path.join(__dirname, '..', 'data', 'content.default.json');
 const content = JSON.parse(fs.readFileSync(contentPath, 'utf8'));
 let failed = 0;
-function check(name, cond) {
-  console.log((cond ? '  ✓ ' : '  ✗ ') + name);
+function check(name, cond, extra) {
+  console.log((cond ? '  ✓ ' : '  ✗ ') + name + (cond || !extra ? '' : ` [${extra}]`));
   if (!cond) failed++;
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -203,6 +203,17 @@ async function testAdmin() {
     '/api/crm/deals': { body: FIX.deals },
     '/api/crm/activities': { body: FIX.activities },
     '/api/crm/users': { body: FIX.users },
+    '/api/crm/roles': { body: {
+      roles: [
+        { code: 'admin', name: 'Системный администратор', description: '', permissions: ['*'], is_system: true },
+        { code: 'manager', name: 'Менеджер', description: '', permissions: ['dashboard.view', 'crm.view'], is_system: true },
+        { code: 'accountant', name: 'Бухгалтер', description: '', permissions: ['finance.view'], is_system: true },
+      ],
+      matrix: [
+        { module: 'crm', title: 'Клиенты и сделки', actions: ['view', 'create', 'delete'] },
+        { module: 'finance', title: 'Бухгалтерия', actions: ['view', 'delete'] },
+      ],
+    } },
     '/api/crm/audit': { body: [{ id: 1, user_id: 1, username: 'admin', action: 'content.save', entity: 'content', entity_id: '', detail: '', created_at: '2026-11-30 10:00:00' }] },
     '/api/finance/transactions': { body: {
       rows: [
@@ -385,6 +396,15 @@ async function testAdmin() {
   check('сотрудники: 2 строки', d.querySelectorAll('.table tbody tr').length === 2);
   check('сотрудники: поле пароля — input[type=password]', !!d.querySelector('#tabBody input[type="password"]'));
   check('сотрудники: кнопка создания', [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Создать сотрудника')));
+
+  // доступ: роли и права
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'access').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  check('доступ: карточка «Роли и права»', !!d.querySelector('.roles-card'));
+  check('доступ: чипы ролей и матрица прав',
+    d.querySelectorAll('.roles-chip').length === 3
+    && d.querySelectorAll('.roles-matrix input[type="checkbox"]').length === 5,
+    `chips=${d.querySelectorAll('.roles-chip').length} cb=${d.querySelectorAll('.roles-matrix input[type="checkbox"]').length}`);
 
   // журнал
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'audit').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

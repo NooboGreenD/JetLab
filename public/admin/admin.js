@@ -1820,6 +1820,25 @@
         const roleSel = document.createElement('select');
         roleSel.innerHTML = '<option value="admin">admin</option><option value="manager">manager</option>';
         roleSel.value = u.role;
+        // роли — из справочника на сервере (13 ролей), с фолбэком на два старых
+        (async () => {
+          try {
+            const list = state.roleOptions || (state.roleOptions = (await api('/api/crm/roles')).roles || []);
+            roleSel.innerHTML = '';
+            list.forEach((r) => {
+              const o = document.createElement('option');
+              o.value = r.code; o.textContent = r.name;
+              roleSel.appendChild(o);
+            });
+            roleSel.value = u.role;
+            if (roleSel.value !== u.role) {
+              const o = document.createElement('option');
+              o.value = u.role; o.textContent = u.role;
+              roleSel.appendChild(o);
+              roleSel.value = u.role;
+            }
+          } catch { /* остаются options admin/manager */ }
+        })();
         roleSel.addEventListener('change', async () => {
           try { await api('/api/crm/users/' + u.id, { method: 'PATCH', body: { role: roleSel.value } }); toast('Роль обновлена'); }
           catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); renderTab('users'); }
@@ -2007,6 +2026,121 @@
     c2.appendChild(desc);
     c2.appendChild(actions);
     body.appendChild(c2);
+
+    // --- Роли и права: матрица «модуль × действие» ---
+    const c3 = document.createElement('div');
+    c3.className = 'card roles-card';
+    c3.innerHTML = '<div class="card__title">Роли и права</div><p class="empty-note">Загрузка…</p>';
+    body.appendChild(c3);
+    (async () => {
+      try {
+        renderRolesEditor(c3, await api('/api/crm/roles'));
+      } catch (e) {
+        if (e.message !== 'unauthorized') {
+          c3.innerHTML += '<p class="empty-note">Не удалось загрузить роли: ' + e.message + '</p>';
+        }
+      }
+    })();
+  }
+
+  /* ---------- редактор матрицы прав (вкладка «Доступ») ---------- */
+  function renderRolesEditor(card, data) {
+    const roles = data.roles || [];
+    const matrix = data.matrix || [];
+    const actions = [...new Set(matrix.flatMap((m) => m.actions))];
+    card.innerHTML = '<div class="card__title">Роли и права</div>' +
+      '<p class="roles-hint">Право — «модуль.действие». Звёздочка у роли означает полный доступ. ' +
+      'Изменения применяются сразу на сервере и ограничивают API.</p>';
+    const chips = document.createElement('div');
+    chips.className = 'roles-chips';
+    card.appendChild(chips);
+    const wrap = document.createElement('div');
+    wrap.className = 'roles-matrix-wrap';
+    card.appendChild(wrap);
+    const saveRow = document.createElement('div');
+    saveRow.className = 'row-actions';
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn btn--primary';
+    saveBtn.textContent = 'Сохранить права';
+    saveBtn.hidden = true;
+    saveRow.appendChild(saveBtn);
+    card.appendChild(saveRow);
+
+    let current = roles.find((r) => r.code === 'manager') || roles[0] || null;
+
+    function draw() {
+      chips.innerHTML = '';
+      roles.forEach((r) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'roles-chip' + (current && r.code === current.code ? ' is-active' : '');
+        b.textContent = r.name;
+        b.title = r.description || r.code;
+        b.addEventListener('click', () => { current = r; saveBtn.hidden = true; draw(); });
+        chips.appendChild(b);
+      });
+      wrap.innerHTML = '';
+      if (!current) return;
+      if ((current.permissions || []).includes('*')) {
+        const note = document.createElement('p');
+        note.className = 'roles-hint';
+        note.textContent = 'Полный доступ (*) — матрица для этой роли не редактируется.';
+        wrap.appendChild(note);
+        saveBtn.hidden = true;
+        return;
+      }
+      const table = document.createElement('table');
+      table.className = 'table roles-matrix';
+      const perms = new Set(current.permissions || []);
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      const th0 = document.createElement('th');
+      th0.textContent = 'Модуль';
+      hr.appendChild(th0);
+      actions.forEach((a) => {
+        const th = document.createElement('th');
+        th.textContent = a;
+        hr.appendChild(th);
+      });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      const tb = document.createElement('tbody');
+      matrix.forEach((m) => {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.textContent = m.title;
+        tr.appendChild(td);
+        m.actions.forEach((a) => {
+          const cell = document.createElement('td');
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = perms.has(m.module + '.' + a);
+          cb.dataset.perm = m.module + '.' + a;
+          cb.addEventListener('change', () => { saveBtn.hidden = false; });
+          cell.appendChild(cb);
+          tr.appendChild(cell);
+        });
+        tb.appendChild(tr);
+      });
+      table.appendChild(tb);
+      wrap.appendChild(table);
+      saveBtn.hidden = true;
+    }
+
+    saveBtn.addEventListener('click', async () => {
+      const perms = [...wrap.querySelectorAll('input[data-perm]:checked')].map((c) => c.dataset.perm);
+      try {
+        const r = await api('/api/crm/roles/' + current.code, { method: 'PATCH', body: { permissions: perms } });
+        current.permissions = r.permissions || perms;
+        state.roleOptions = null; // список ролей в других экранах не менялся, но на всякий случай
+        toast('Права роли «' + current.name + '» сохранены');
+        saveBtn.hidden = true;
+        draw();
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    });
+
+    draw();
   }
 
   /* ======================================================================

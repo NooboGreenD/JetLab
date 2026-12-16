@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'manager' CHECK (role IN ('admin','manager')),
+  role TEXT NOT NULL DEFAULT 'manager',
   full_name TEXT NOT NULL DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -612,6 +612,169 @@ async function migrateLegacyRequests() {
   }
 }
 
+/* ================= версионированные миграции схемы ================= */
+/*
+ * Базовый DDL выше выполняется при каждом старте (IF NOT EXISTS), а всё,
+ * что меняет уже существующие таблицы, живёт здесь: каждая миграция
+ * выполняется один раз и фиксируется в schema_migrations.
+ * Драйвер-специфичные различия инкапсулированы внутри up().
+ */
+const SQLITE_ROLES_DDL = `CREATE TABLE IF NOT EXISTS roles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  permissions TEXT NOT NULL DEFAULT '[]',
+  is_system INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`;
+
+const MYSQL_ROLES_DDL = `CREATE TABLE IF NOT EXISTS roles (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(32) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  permissions TEXT NOT NULL,
+  is_system INT NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_roles_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+
+// Базовый набор прав, общий для всех рабочих ролей: дашборд, заявки,
+// задачи, чат. Дальше — специализация каждой роли.
+const BASE_PERMS = [
+  'dashboard.view',
+  'requests.view', 'requests.update',
+  'tasks.view', 'tasks.create', 'tasks.update',
+  'chat.view', 'chat.create', 'chat.update',
+];
+
+// 13 ролей: 12 из бизнес-ТЗ + легаси-роль manager (действующие сотрудники).
+// admin = «Системный администратор» (ТЗ №1), полный доступ «*».
+const SEED_ROLES = [
+  { code: 'admin', name: 'Системный администратор', description: 'Полный доступ ко всем модулям', permissions: ['*'] },
+  { code: 'director', name: 'Руководитель компании', description: 'Полный доступ: финансы, проекты, персонал', permissions: ['*'] },
+  { code: 'manager', name: 'Менеджер', description: 'Рабочая роль: CRM, заявки, задачи, чат, бухгалтерия, монтаж — без удаления',
+    permissions: [...BASE_PERMS,
+      'crm.view', 'crm.create', 'crm.update', 'crm.export',
+      'finance.view', 'finance.create', 'finance.update', 'finance.export',
+      'install.view', 'install.create', 'install.update', 'install.export',
+      'catalog.view', 'catalog.create', 'catalog.update'] },
+  { code: 'service_head', name: 'Руководитель сервисного центра', description: 'Сервис: клиенты, заявки, финансы, журнал',
+    permissions: [...BASE_PERMS,
+      'crm.view', 'crm.create', 'crm.update', 'crm.export',
+      'finance.view', 'finance.create', 'finance.update', 'finance.export',
+      'install.view', 'catalog.view', 'audit.view'] },
+  { code: 'sales_manager', name: 'Менеджер по продажам', description: 'Воронка и предложения, без финансов',
+    permissions: [...BASE_PERMS,
+      'crm.view', 'crm.create', 'crm.update', 'crm.export',
+      'finance.view', 'install.view', 'catalog.view'] },
+  { code: 'service_manager', name: 'Сервисный менеджер', description: 'Ремонт-цикл: клиенты, заявки, монтаж, финансы',
+    permissions: [...BASE_PERMS,
+      'crm.view', 'crm.create', 'crm.update', 'crm.export',
+      'finance.view', 'finance.create', 'finance.update', 'finance.export',
+      'install.view', 'install.create', 'install.update', 'install.export',
+      'catalog.view', 'catalog.create', 'catalog.update', 'audit.view'] },
+  { code: 'service_engineer', name: 'Сервисный инженер', description: 'Диагностика и ремонт: клиенты и справочник',
+    permissions: [...BASE_PERMS, 'crm.view', 'catalog.view'] },
+  { code: 'field_engineer', name: 'Выездной инженер', description: 'Выезды: клиенты, объекты, справочник',
+    permissions: [...BASE_PERMS, 'crm.view', 'install.view', 'catalog.view'] },
+  { code: 'install_head', name: 'Руководитель монтажных проектов', description: 'Проекты, сметы, бюджеты',
+    permissions: [...BASE_PERMS,
+      'crm.view',
+      'install.view', 'install.create', 'install.update', 'install.export',
+      'catalog.view', 'catalog.create', 'catalog.update',
+      'finance.view', 'finance.create', 'finance.update', 'finance.export'] },
+  { code: 'designer', name: 'Проектировщик', description: 'Спецификации и сметы, без финансов',
+    permissions: [...BASE_PERMS, 'install.view', 'install.create', 'install.update', 'catalog.view'] },
+  { code: 'supply', name: 'Снабженец', description: 'Справочник позиций и закупки',
+    permissions: [...BASE_PERMS, 'catalog.view', 'catalog.create', 'catalog.update', 'install.view', 'finance.view'] },
+  { code: 'storekeeper', name: 'Кладовщик', description: 'Склад (остатки появятся в итерации И4)',
+    permissions: [...BASE_PERMS, 'catalog.view'] },
+  { code: 'accountant', name: 'Бухгалтер', description: 'Финансы и чтение связанных данных',
+    permissions: [...BASE_PERMS, 'finance.view', 'finance.create', 'finance.update', 'finance.export', 'crm.view', 'install.view'] },
+];
+
+/** Итерация 2: роли и права + снятие CHECK с users.role (SQLite). */
+async function migrateRoles() {
+  await backend.exec(driver === 'mysql' ? MYSQL_ROLES_DDL : SQLITE_ROLES_DDL);
+
+  if (driver === 'mysql') {
+    // запас под будущие роли (самая длинная сейчас — service_engineer, 16 симв.)
+    await backend.exec("ALTER TABLE users MODIFY role VARCHAR(32) NOT NULL DEFAULT 'manager'");
+  } else {
+    const t = await db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
+    if (t && String(t.sql).includes('CHECK')) {
+      // SQLite не умеет DROP CHECK — пересоздаём таблицу. FK отключаем,
+      // чтобы каскады не тронули данные в clients/deals/sessions.
+      await backend.exec('PRAGMA foreign_keys = OFF');
+      await backend.exec(`CREATE TABLE users_mig (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'manager',
+  full_name TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO users_mig (id, username, password_hash, salt, role, full_name, active, created_at)
+  SELECT id, username, password_hash, salt, role, full_name, active, created_at FROM users;
+DROP TABLE users;
+ALTER TABLE users_mig RENAME TO users;`);
+      await backend.exec('PRAGMA foreign_keys = ON');
+      const broken = await db.prepare('PRAGMA foreign_key_check').all();
+      if (broken && broken.length) throw new Error('[db] миграция roles: повреждённые ссылки после пересоздания users');
+      console.log('[db] ограничение role IN (admin, manager) снято');
+    }
+  }
+
+  for (const r of SEED_ROLES) {
+    const exists = await db.prepare('SELECT code FROM roles WHERE code = ?').get(r.code);
+    if (!exists) {
+      await db.prepare('INSERT INTO roles (code, name, description, permissions, is_system) VALUES (?,?,?,?,1)')
+        .run(r.code, r.name, r.description, JSON.stringify(r.permissions));
+    }
+  }
+}
+
+const MIGRATIONS = [
+  { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
+  { v: 2, name: 'roles_and_permissions', up: migrateRoles },
+];
+
+async function runMigrations() {
+  await backend.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )`);
+  const cur = (await db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).v || 0;
+  for (const m of MIGRATIONS) {
+    if (m.v <= cur) continue;
+    await m.up();
+    await db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)')
+      .run(m.v, m.name, new Date().toISOString().replace('T', ' ').slice(0, 19));
+    console.log(`[db] миграция ${m.v} применена: ${m.name}`);
+  }
+}
+
+/* ================= роли и права (кэш) ================= */
+let rolesCache = null;
+
+async function getRoles() {
+  if (!rolesCache) rolesCache = await db.prepare('SELECT * FROM roles ORDER BY id').all();
+  return rolesCache;
+}
+
+async function getRole(code) {
+  if (!code) return null;
+  const roles = await getRoles();
+  return roles.find((r) => r.code === code) || null;
+}
+
+function invalidateRoles() { rolesCache = null; }
+
 /* ================= демо-данные ================= */
 async function seedDemo() {
   if (process.env.JETLAB_DB_NO_SEED) return; // миграция реальных данных (scripts/sqlite-to-mysql.js)
@@ -826,6 +989,7 @@ async function init() {
   } else {
     await backend.exec(SQLITE_DDL);
   }
+  await runMigrations();
   await migrateLegacyAuth();
   await migrateLegacyRequests();
   await seedContent();
@@ -857,4 +1021,5 @@ module.exports = {
   ready, db, driver, loadContentDoc, saveContentDoc,
   STAGES, ACTIVITY_KINDS, INSTALL_KINDS, INSTALL_STATUSES, FINANCE_CATEGORIES,
   hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR,
+  getRoles, getRole, invalidateRoles,
 };

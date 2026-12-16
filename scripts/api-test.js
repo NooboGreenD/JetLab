@@ -27,10 +27,34 @@ async function req(method, url, { token, body } = {}) {
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('json')) data = await res.json().catch(() => null);
   else data = await res.text();
-  return { status: res.status, data };
+  return { status: res.status, data, headers: Object.fromEntries(res.headers.entries()) };
 }
 
 async function main() {
+  // Имитируем существующую БД прошлой версии: role с CHECK-ограничением
+  // (до итерации И0) и одна строка данных — миграция v2 должна снять
+  // ограничение и сохранить сотрудника.
+  const crypto = require('crypto');
+  const Database = require('better-sqlite3');
+  const oldDb = new Database(path.join(DATA_DIR, 'jetlab.db'));
+  // пароль — тот же, что передаётся серверу в JETLAB_ADMIN_PASSWORD
+  const salt = crypto.randomBytes(16).toString('hex');
+  const adminHash = crypto.scryptSync('admin-test-99', salt, 64).toString('hex');
+  oldDb.exec(`CREATE TABLE users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'manager' CHECK (role IN ('admin','manager')),
+    full_name TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+  oldDb.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)')
+    .run('admin', adminHash, salt, 'admin', 'Администратор из старой БД');
+  oldDb.close();
+
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT: String(PORT), JETLAB_DATA_DIR: DATA_DIR, JETLAB_ADMIN_PASSWORD: 'admin-test-99' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -329,6 +353,81 @@ async function main() {
     check('несуществующий клиент → 404', r.status === 404);
     r = await req('GET', '/api/nope');
     check('неизвестный API → 404', r.status === 404);
+
+    console.log('\n== Роли и права (матрица доступа) ==');
+    r = await req('GET', '/api/crm/roles', { token: AT2 });
+    check('справочник ролей: 13 ролей', r.status === 200 && r.data.roles.length === 13,
+      `got ${r.data.roles && r.data.roles.length}`);
+    check('матрица прав: 11 модулей', r.status === 200 && r.data.matrix.length === 11,
+      `got ${r.data.matrix && r.data.matrix.length}`);
+    r = await req('GET', '/api/crm/users', { token: AT2 });
+    check('миграция старой БД: данные сохранены, CHECK снят',
+      r.status === 200 && r.data.some((u) => u.username === 'admin' && u.full_name === 'Администратор из старой БД'),
+      `got ${r.status}`);
+
+    r = await req('GET', '/api/crm/roles', { token: AT2 });
+    const mgrRole = r.data.roles.find((x) => x.code === 'manager');
+    check('роль manager: рабочие права без удаления',
+      !!mgrRole && mgrRole.permissions.includes('crm.view') && !mgrRole.permissions.includes('crm.delete'));
+
+    r = await req('GET', '/api/crm/roles', { token: MT });
+    check('менеджер не видит роли → 403', r.status === 403);
+    r = await req('PATCH', '/api/crm/roles/manager', { token: MT, body: { permissions: ['*'] } });
+    check('менеджер не редактирует права → 403', r.status === 403);
+
+    // права работают «вживую»: выдали finance.delete менеджеру — он сразу применяется
+    r = await req('PATCH', '/api/crm/roles/manager', { token: AT2,
+      body: { permissions: [...mgrRole.permissions, 'finance.delete'] } });
+    check('админ выдал finance.delete менеджеру', r.status === 200);
+    r = await req('DELETE', `/api/finance/transactions/${FIN2}`, { token: MT });
+    check('с новым правом менеджер удаляет операцию', r.status === 200, String(r.status));
+    r = await req('PATCH', '/api/crm/roles/manager', { token: AT2, body: { permissions: mgrRole.permissions } });
+    check('права менеджера возвращены', r.status === 200);
+    r = await req('POST', '/api/finance/transactions', { token: MT,
+      body: { type: 'income', category: 'Монтаж', amount: 777, date: '2026-11-30' } });
+    const FIN3 = r.data && r.data.id;
+    r = await req('DELETE', `/api/finance/transactions/${FIN3}`, { token: MT });
+    check('после возврата прав — снова 403', r.status === 403, String(r.status));
+
+    r = await req('GET', '/api/crm/audit', { token: AT2 });
+    check('смена прав записана в журнал', r.status === 200 && r.data.some((a) => a.action === 'role.update'));
+
+    // ограничение role IN ('admin','manager') снято миграцией И0
+    r = await req('POST', '/api/crm/users', { token: AT2,
+      body: { username: 'buh1', password: 'pass12345', role: 'accountant', full_name: 'Бухгалтер' } });
+    check('сотрудник с ролью accountant создаётся', r.status === 200 && r.data.role === 'accountant',
+      JSON.stringify(r.data && r.data.error ? r.data.error : r.data));
+    const BUID = r.data && r.data.id;
+    r = await req('POST', '/api/crm/users', { token: AT2,
+      body: { username: 'ghost1', password: 'pass12345', role: 'ghost' } });
+    check('неизвестная роль → 400', r.status === 400);
+    r = await req('DELETE', `/api/crm/users/${BUID}`, { token: AT2 });
+    check('сотрудник с новой ролью удаляется', r.status === 200);
+
+    console.log('\n== Защита: лимиты и заголовки ==');
+    const attempts = [];
+    for (let i = 0; i < 11; i++) {
+      attempts.push((await req('POST', '/api/auth/login', { body: { username: 'rl_probe', password: 'wrong-' + i } })).status);
+    }
+    check('10 неудачных входов → 401', attempts.slice(0, 10).every((x) => x === 401), JSON.stringify(attempts));
+    check('11-я попытка входа → 429 (брутфорс-лимит)', attempts[10] === 429, String(attempts[10]));
+    r = await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'admin-test-99' } });
+    check('лимит по логину не блокирует другие учётки', r.status === 200, String(r.status));
+
+    let lastStatus = 0;
+    for (let i = 0; i < 25 && lastStatus !== 429; i++) {
+      lastStatus = (await req('POST', '/api/requests', { body: { name: '', phone: '' } })).status;
+    }
+    check('форма заявок: лимит 20/час → 429', lastStatus === 429, String(lastStatus));
+
+    r = await req('GET', '/api/content');
+    check('security-заголовки',
+      r.headers['x-content-type-options'] === 'nosniff'
+      && r.headers['x-frame-options'] === 'SAMEORIGIN'
+      && r.headers['referrer-policy'] === 'strict-origin-when-cross-origin',
+      JSON.stringify({ n: r.headers['x-content-type-options'], f: r.headers['x-frame-options'] }));
+    check('API без кэша (Cache-Control: no-store)', r.headers['cache-control'] === 'no-store',
+      String(r.headers['cache-control']));
   } finally {
     child.kill('SIGTERM');
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
