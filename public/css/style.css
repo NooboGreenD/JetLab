@@ -110,7 +110,7 @@ ul { list-style: none; }
 .btn--lg { padding: 17px 36px; font-size: 16px; }
 .btn--block { width: 100%; }
 
-/* ---------- шапка ---------- */
+/* ---------- шапка: тонкая обводка, закруглённые углы, без серого при скролле ---------- */
 .header {
   position: fixed;
   inset: 0 0 auto 0;
@@ -118,20 +118,23 @@ ul { list-style: none; }
   height: var(--header-h);
   display: flex;
   align-items: center;
-  transition: background .25s ease, border-color .25s ease, backdrop-filter .25s;
-  border-bottom: 1px solid transparent;
-}
-.header.is-solid {
-  background: rgba(7, 7, 7, .88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom-color: var(--line);
 }
 .header__inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
+  padding: 9px 20px;
+  border: 1px solid var(--line);              /* тонкая обводка */
+  border-radius: var(--radius);               /* закруглённые углы */
+  background: rgba(255, 255, 255, .66);       /* лёгкое белое стекло, не серое */
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  transition: background .25s ease, box-shadow .25s ease;
+}
+.header.is-solid .header__inner {
+  background: rgba(255, 255, 255, .88);       /* при прокрутке — плотнее, но всё белое */
+  box-shadow: 0 8px 28px rgba(16, 16, 19, .08);
 }
 .nav { display: flex; gap: 26px; }
 .nav__link {
@@ -863,7 +866,7 @@ ul { list-style: none; }
   .burger { display: flex; }
   .nav {
     position: fixed;
-    top: var(--header-h);
+    top: calc(var(--header-h) - 6px);
     left: 0; right: 0;
     background: rgba(255,255,255,.98);
     backdrop-filter: blur(16px);
