@@ -3,7 +3,9 @@
  * статистика, сотрудники, аудит. Экспорт CSV.
  */
 const express = require('express');
-const { db, STAGES, ACTIVITY_KINDS, makePassword, normalizePhone, audit } = require('./db');
+const { db, STAGES, ACTIVITY_KINDS, makePassword, normalizePhone, audit,
+  getRoles, getRole, invalidateRoles } = require('./db');
+const { requirePerm, PERM_MATRIX, parsePerms } = require('./permissions');
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -65,7 +67,7 @@ async function dealsWithNames(rows) {
 }
 
 /* ================= клиенты ================= */
-router.get('/clients', ah(async (req, res) => {
+router.get('/clients', requirePerm('crm', 'view'), ah(async (req, res) => {
   const q = String(req.query.q || '').trim();
   const owner = req.query.owner;
   const limit = Math.min(Number(req.query.limit) || 200, 500);
@@ -85,7 +87,7 @@ router.get('/clients', ah(async (req, res) => {
   res.json(await clientsWithMeta(await db.prepare(sql).all(...args)));
 }));
 
-router.post('/clients', ah(async (req, res) => {
+router.post('/clients', requirePerm('crm', 'create'), ah(async (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
   if (name.length < 2) return res.status(400).json({ error: 'Укажите имя клиента' });
@@ -106,7 +108,7 @@ router.post('/clients', ah(async (req, res) => {
 }));
 
 /* ================= экспорт CSV (до /clients/:id!) ================= */
-router.get('/clients/export.csv', ah(async (req, res) => {
+router.get('/clients/export.csv', requirePerm('crm', 'export'), ah(async (req, res) => {
   const rows = await db.prepare(`
     SELECT c.*, u.full_name AS owner_name,
       (SELECT COUNT(*) FROM deals d WHERE d.client_id = c.id) AS deals_total
@@ -124,7 +126,7 @@ router.get('/clients/export.csv', ah(async (req, res) => {
   res.send('\ufeff' + lines.join('\r\n'));
 }));
 
-router.get('/clients/:id', ah(async (req, res) => {
+router.get('/clients/:id', requirePerm('crm', 'view'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM clients WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Клиент не найден' });
   const deals = await dealsWithNames(await db.prepare('SELECT * FROM deals WHERE client_id = ? ORDER BY updated_at DESC').all(row.id));
@@ -136,7 +138,7 @@ router.get('/clients/:id', ah(async (req, res) => {
   res.json({ ...row, owner_name: owner ? (owner.full_name || owner.username) : null, deals, activities });
 }));
 
-router.patch('/clients/:id', ah(async (req, res) => {
+router.patch('/clients/:id', requirePerm('crm', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM clients WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Клиент не найден' });
   const b = req.body || {};
@@ -156,8 +158,7 @@ router.patch('/clients/:id', ah(async (req, res) => {
   res.json(await db.prepare('SELECT * FROM clients WHERE id = ?').get(row.id));
 }));
 
-router.delete('/clients/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Удаление клиентов — только для администратора' });
+router.delete('/clients/:id', requirePerm('crm', 'delete'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM clients WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Клиент не найден' });
   await db.prepare('DELETE FROM clients WHERE id = ?').run(row.id);
@@ -166,7 +167,7 @@ router.delete('/clients/:id', ah(async (req, res) => {
 }));
 
 /* ================= сделки ================= */
-router.get('/deals', ah(async (req, res) => {
+router.get('/deals', requirePerm('crm', 'view'), ah(async (req, res) => {
   const { stage, owner, q } = req.query;
   let sql = 'SELECT * FROM deals';
   const args = [];
@@ -179,7 +180,7 @@ router.get('/deals', ah(async (req, res) => {
   res.json(await dealsWithNames(await db.prepare(sql).all(...args)));
 }));
 
-router.post('/deals', ah(async (req, res) => {
+router.post('/deals', requirePerm('crm', 'create'), ah(async (req, res) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
   const clientId = Number(b.client_id);
@@ -204,7 +205,7 @@ router.post('/deals', ah(async (req, res) => {
   res.json(await dealWithNames(await db.prepare('SELECT * FROM deals WHERE id = ?').get(id)));
 }));
 
-router.patch('/deals/:id', ah(async (req, res) => {
+router.patch('/deals/:id', requirePerm('crm', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM deals WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Сделка не найдена' });
   const b = req.body || {};
@@ -237,8 +238,7 @@ router.patch('/deals/:id', ah(async (req, res) => {
   res.json(await dealWithNames(await db.prepare('SELECT * FROM deals WHERE id = ?').get(row.id)));
 }));
 
-router.delete('/deals/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Удаление сделок — только для администратора' });
+router.delete('/deals/:id', requirePerm('crm', 'delete'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM deals WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Сделка не найдена' });
   await db.prepare('DELETE FROM deals WHERE id = ?').run(row.id);
@@ -246,7 +246,7 @@ router.delete('/deals/:id', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.get('/deals/:id/history', ah(async (req, res) => {
+router.get('/deals/:id/history', requirePerm('crm', 'view'), ah(async (req, res) => {
   const events = await db.prepare(`
     SELECT e.*, u.full_name AS user_name FROM deal_events e
     LEFT JOIN users u ON u.id = e.user_id
@@ -255,7 +255,7 @@ router.get('/deals/:id/history', ah(async (req, res) => {
 }));
 
 /* ================= активности и задачи ================= */
-router.get('/activities', ah(async (req, res) => {
+router.get('/activities', requirePerm('tasks', 'view'), ah(async (req, res) => {
   const { scope, filter, client_id } = req.query;
   let sql = `
     SELECT a.*, c.name AS client_name, d.title AS deal_title, u.full_name AS author_name
@@ -276,7 +276,7 @@ router.get('/activities', ah(async (req, res) => {
   res.json(await db.prepare(sql).all(...args));
 }));
 
-router.post('/activities', ah(async (req, res) => {
+router.post('/activities', requirePerm('tasks', 'create'), ah(async (req, res) => {
   const b = req.body || {};
   const text = String(b.text || '').trim();
   const clientId = Number(b.client_id);
@@ -296,7 +296,7 @@ router.post('/activities', ah(async (req, res) => {
   res.json(await db.prepare('SELECT * FROM activities WHERE id = ?').get(r.lastInsertRowid));
 }));
 
-router.patch('/activities/:id', ah(async (req, res) => {
+router.patch('/activities/:id', requirePerm('tasks', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM activities WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Активность не найдена' });
   // Правила как на удаление: свой автор или администратор (админ редактирует все).
@@ -323,7 +323,7 @@ router.delete('/activities/:id', ah(async (req, res) => {
 }));
 
 /* ================= статистика / дашборд ================= */
-router.get('/stats', ah(async (req, res) => {
+router.get('/stats', requirePerm('dashboard', 'view'), ah(async (req, res) => {
   const t = today();
   // Волна1: сводные счётчики параллельно (один round-trip вместо шести).
   const [leads, clientsCnt, openDeals, doneMonth, tToday, tOverdue] = await Promise.all([
@@ -374,8 +374,7 @@ router.get('/stats', ah(async (req, res) => {
 }));
 
 /* ================= сотрудники (admin) ================= */
-router.get('/users', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Недостаточно прав' });
+router.get('/users', requirePerm('staff', 'view'), ah(async (req, res) => {
   const rows = await db.prepare(`
     SELECT u.id, u.username, u.full_name, u.role, u.active, u.created_at,
       (SELECT COUNT(*) FROM clients c WHERE c.owner_id = u.id) AS clients_count,
@@ -384,14 +383,13 @@ router.get('/users', ah(async (req, res) => {
   res.json(rows);
 }));
 
-router.post('/users', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Недостаточно прав' });
+router.post('/users', requirePerm('staff', 'manage'), ah(async (req, res) => {
   const b = req.body || {};
   const username = String(b.username || '').trim().toLowerCase();
   const password = String(b.password || '');
   if (!/^[a-z0-9_.-]{3,30}$/.test(username)) return res.status(400).json({ error: 'Логин: 3–30 символов, латиница' });
   if (password.length < 6) return res.status(400).json({ error: 'Пароль — минимум 6 символов' });
-  if (!['admin', 'manager'].includes(b.role)) return res.status(400).json({ error: 'Роль: admin или manager' });
+  if (!await getRole(b.role)) return res.status(400).json({ error: 'Неизвестная роль' });
   if (await db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
     return res.status(400).json({ error: 'Такой логин уже существует' });
   }
@@ -401,15 +399,15 @@ router.post('/users', ah(async (req, res) => {
   res.json(await db.prepare('SELECT id, username, full_name, role, active, created_at FROM users WHERE id = ?').get(r.lastInsertRowid));
 }));
 
-router.patch('/users/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Недостаточно прав' });
+router.patch('/users/:id', requirePerm('staff', 'manage'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Сотрудник не найден' });
   const b = req.body || {};
   if (row.id === req.user.id && (b.active === false || (b.role && b.role !== 'admin'))) {
     return res.status(400).json({ error: 'Нельзя отключить или понизить самого себя' });
   }
-  const role = b.role !== undefined ? (['admin', 'manager'].includes(b.role) ? b.role : row.role) : row.role;
+  if (b.role !== undefined && !await getRole(b.role)) return res.status(400).json({ error: 'Неизвестная роль' });
+  const role = b.role !== undefined ? b.role : row.role;
   const active = b.active !== undefined ? (b.active ? 1 : 0) : row.active;
   const fullName = b.full_name !== undefined ? String(b.full_name).trim() : row.full_name;
   await db.prepare('UPDATE users SET role = ?, active = ?, full_name = ? WHERE id = ?').run(role, active, fullName, row.id);
@@ -426,8 +424,7 @@ router.patch('/users/:id', ah(async (req, res) => {
   res.json(await db.prepare('SELECT id, username, full_name, role, active, created_at FROM users WHERE id = ?').get(row.id));
 }));
 
-router.delete('/users/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Недостаточно прав' });
+router.delete('/users/:id', requirePerm('staff', 'manage'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Сотрудник не найден' });
   if (row.id === req.user.id) return res.status(400).json({ error: 'Нельзя удалить самого себя' });
@@ -437,13 +434,36 @@ router.delete('/users/:id', ah(async (req, res) => {
 }));
 
 /* ================= журнал аудита (admin) ================= */
-router.get('/audit', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Недостаточно прав' });
+router.get('/audit', requirePerm('audit', 'view'), ah(async (req, res) => {
   const rows = await db.prepare(`
     SELECT a.*, u.username FROM audit_log a
     LEFT JOIN users u ON u.id = a.user_id
     ORDER BY a.id DESC LIMIT 200`).all();
   res.json(rows);
+}));
+
+/* ================= роли и права (матрица доступа) ================= */
+router.get('/roles', requirePerm('staff', 'view'), ah(async (req, res) => {
+  const roles = (await getRoles()).map((r) => ({
+    code: r.code, name: r.name, description: r.description,
+    permissions: parsePerms(r), is_system: !!r.is_system,
+  }));
+  res.json({ roles, matrix: PERM_MATRIX });
+}));
+
+router.patch('/roles/:code', requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const role = await getRole(req.params.code);
+  if (!role) return res.status(404).json({ error: 'Роль не найдена' });
+  const perms = req.body && req.body.permissions;
+  const valid = (p) => p === '*' || /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(p);
+  if (!Array.isArray(perms) || perms.some((p) => typeof p !== 'string' || !valid(p))) {
+    return res.status(400).json({ error: 'Формат прав: «модуль.действие» или «*»' });
+  }
+  const unique = [...new Set(perms)];
+  await db.prepare('UPDATE roles SET permissions = ? WHERE code = ?').run(JSON.stringify(unique), role.code);
+  invalidateRoles();
+  await audit(req.user.id, 'role.update', 'role', role.code, `${role.name}: ${unique.length} прав`);
+  res.json({ ok: true, code: role.code, permissions: unique });
 }));
 
 module.exports = router;

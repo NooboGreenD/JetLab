@@ -13,6 +13,7 @@ const crmRouter = require('./crm-api');
 const financeRouter = require('./finance-api');
 const installRouter = require('./install-api');
 const chatRouter = require('./chat-api');
+const { requirePerm } = require('./permissions');
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -26,6 +27,40 @@ app.set('trust proxy', 'loopback');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 часов
+
+/* ---------- безопасность: заголовки и лимиты ---------- */
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+/** Скользящее окно: не более `max` срабатываний на ключ за `windowMs`. */
+function makeWindowCounter(windowMs, max) {
+  const hits = new Map();
+  const sweep = setInterval(() => {
+    const now = Date.now();
+    for (const [k, arr] of hits) {
+      const alive = arr.filter((t) => t > now - windowMs);
+      if (alive.length) hits.set(k, alive); else hits.delete(k);
+    }
+  }, windowMs);
+  if (sweep.unref) sweep.unref();
+  const fresh = (key) => (hits.get(key) || []).filter((t) => t > Date.now() - windowMs);
+  return {
+    over(key) { return fresh(key).length >= max; },
+    hit(key) { const arr = fresh(key); arr.push(Date.now()); hits.set(key, arr); },
+    reset(key) { hits.delete(key); },
+  };
+}
+
+// Брутфорс входа: 10 неудачных попыток на «IP+логин» за 5 минут → 429.
+// Успешный вход сбрасывает счётчик; разные логины независимы.
+const loginFails = makeWindowCounter(5 * 60 * 1000, 10);
+// Публичная форма заявок: 20 попыток в час с одного IP (анти-спам).
+const publicRequests = makeWindowCounter(60 * 60 * 1000, 20);
 
 // Лимит поднят под чат: вложения уходят base64 внутри JSON
 // (5 файлов × 3 МБ × 4/3 ≈ 20 МБ — запас при 24 МБ).
@@ -75,15 +110,6 @@ async function requireAuth(req, res, next) {
   next();
 }
 
-function requireRole(role) {
-  return (req, res, next) => {
-    if (!req.user || req.user.role !== role) {
-      return res.status(403).json({ error: 'Недостаточно прав' });
-    }
-    next();
-  };
-}
-
 /* ---------- публичный контент ---------- */
 app.get('/api/content', ah(async (req, res) => {
   res.json(await loadContent());
@@ -92,10 +118,16 @@ app.get('/api/content', ah(async (req, res) => {
 /* ---------- вход/выход ---------- */
 app.post('/api/auth/login', ah(async (req, res) => {
   const { username, password } = req.body || {};
+  const userKey = `${req.ip}|${String(username || '').trim().toLowerCase()}`;
+  if (loginFails.over(userKey)) {
+    return res.status(429).json({ error: 'Слишком много попыток входа — попробуйте через 5 минут' });
+  }
   const user = await db.prepare('SELECT * FROM users WHERE username = ?').get(String(username || '').trim());
   if (!user || !user.active || !verifyPassword(String(password || ''), user)) {
+    loginFails.hit(userKey);
     return res.status(401).json({ error: 'Неверный логин или пароль' });
   }
+  loginFails.reset(userKey);
   res.json({ token: await createSession(user.id), user: publicUser(user) });
 }));
 
@@ -113,11 +145,11 @@ app.get('/api/admin/check', ah(requireAuth), ah(async (req, res) => {
 }));
 
 /* ---------- контент сайта (только admin) ---------- */
-app.get('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
+app.get('/api/admin/content', ah(requireAuth), requirePerm('site', 'manage'), ah(async (req, res) => {
   res.json(await loadContent());
 }));
 
-app.put('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
+app.put('/api/admin/content', ah(requireAuth), requirePerm('site', 'manage'), ah(async (req, res) => {
   const content = req.body;
   if (!isPlainObject(content) || !isPlainObject(content.settings) || !isPlainObject(content.hero)) {
     return res.status(400).json({ error: 'Некорректные данные' });
@@ -127,13 +159,13 @@ app.put('/api/admin/content', ah(requireAuth), requireRole('admin'), ah(async (r
   res.json({ ok: true });
 }));
 
-app.get('/api/admin/export', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
+app.get('/api/admin/export', ah(requireAuth), requirePerm('site', 'manage'), ah(async (req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="jetlab-content.json"');
   res.send(JSON.stringify(await loadContent(), null, 2));
 }));
 
-app.post('/api/admin/import', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
+app.post('/api/admin/import', ah(requireAuth), requirePerm('site', 'manage'), ah(async (req, res) => {
   const content = req.body;
   if (!isPlainObject(content) || !isPlainObject(content.settings) || !isPlainObject(content.hero)) {
     return res.status(400).json({ error: 'Файл не похож на контент JetLab' });
@@ -166,7 +198,13 @@ async function findClientByPhone(phone) {
   return rows.find((c) => normalizePhone(c.phone) === key) || null;
 }
 
-app.post('/api/requests', ah(async (req, res) => {
+app.post('/api/requests', (req, res, next) => {
+  if (publicRequests.over(req.ip)) {
+    return res.status(429).json({ error: 'Слишком много заявок — отправьте форму позже' });
+  }
+  publicRequests.hit(req.ip);
+  next();
+}, ah(async (req, res) => {
   const body = req.body || {};
   if (body.website) return res.json({ ok: true }); // honeypot
 
@@ -224,7 +262,7 @@ app.patch('/api/admin/requests/:id', ah(requireAuth), ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.delete('/api/admin/requests/:id', ah(requireAuth), requireRole('admin'), ah(async (req, res) => {
+app.delete('/api/admin/requests/:id', ah(requireAuth), requirePerm('requests', 'delete'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM requests WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Заявка не найдена' });
   await db.prepare('DELETE FROM requests WHERE id = ?').run(row.id);

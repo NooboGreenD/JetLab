@@ -1262,3 +1262,29 @@ html[data-theme='light'] .pill--kind-electric,
 html[data-theme='light'] .pill--work,
 html[data-theme='light'] .task-row__kind { color: #1d4ed8; }
 html[data-theme='light'] .pill--kind-video { color: #c026d3; }
+
+/* ---------- роли и права (вкладка «Доступ») ---------- */
+.roles-hint { color: var(--muted); font-size: 13.5px; margin: 6px 0 12px; line-height: 1.45; }
+.roles-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.roles-chip {
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.roles-chip:hover { border-color: var(--line-h); }
+.roles-chip.is-active { background: var(--blue); border-color: var(--blue); color: #fff; }
+.roles-matrix-wrap { overflow-x: auto; margin-bottom: 4px; }
+.roles-matrix { min-width: 560px; }
+.roles-matrix th, .roles-matrix td { text-align: center; }
+.roles-matrix th:first-child, .roles-matrix td:first-child { text-align: left; }
+.roles-matrix input[type='checkbox'] {
+  width: 17px; height: 17px;
+  accent-color: var(--blue);
+  cursor: pointer;
+}

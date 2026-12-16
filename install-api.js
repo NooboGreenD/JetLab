@@ -8,12 +8,12 @@
  */
 const express = require('express');
 const { db, INSTALL_KINDS, INSTALL_STATUSES, audit } = require('./db');
+const { requirePerm } = require('./permissions');
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 const router = express.Router();
 
-const isAdmin = (req) => req.user.role === 'admin';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const nowIso = () => new Date().toISOString().slice(0, 19).replace('T', ' '); // UTC — как datetime('now') в SQLite
 const KIND_IDS = INSTALL_KINDS.map((k) => k.id);
@@ -94,7 +94,7 @@ function itemFromBody(b, current = {}) {
 
 /* ================= проекты ================= */
 
-router.get('/projects', ah(async (req, res) => {
+router.get('/projects', requirePerm('install', 'view'), ah(async (req, res) => {
   const status = String(req.query.status || '').trim();
   const q = String(req.query.q || '').trim().toLowerCase();
   const parts = [];
@@ -125,7 +125,7 @@ router.get('/projects', ah(async (req, res) => {
   }));
 }));
 
-router.post('/projects', ah(async (req, res) => {
+router.post('/projects', requirePerm('install', 'create'), ah(async (req, res) => {
   const b = req.body || {};
   const title = String(b.title || '').trim().slice(0, 200);
   if (title.length < 2) return res.status(400).json({ error: 'Укажите название проекта (от 2 символов)' });
@@ -148,7 +148,7 @@ router.post('/projects', ah(async (req, res) => {
   res.json(await db.prepare('SELECT * FROM install_projects WHERE id = ?').get(r.lastInsertRowid));
 }));
 
-router.get('/projects/:id', ah(async (req, res) => {
+router.get('/projects/:id', requirePerm('install', 'view'), ah(async (req, res) => {
   const p = await db.prepare(`
     SELECT p.*, c.name AS client_name, c.phone AS client_phone, u.full_name AS created_by_name
     FROM install_projects p
@@ -164,7 +164,7 @@ router.get('/projects/:id', ah(async (req, res) => {
   res.json({ ...p, items, transactions, totals: calcTotals(items) });
 }));
 
-router.patch('/projects/:id', ah(async (req, res) => {
+router.patch('/projects/:id', requirePerm('install', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM install_projects WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Проект не найден' });
   const b = req.body || {};
@@ -200,8 +200,7 @@ router.patch('/projects/:id', ah(async (req, res) => {
   res.json(await db.prepare('SELECT * FROM install_projects WHERE id = ?').get(row.id));
 }));
 
-router.delete('/projects/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Удалять проекты может только администратор' });
+router.delete('/projects/:id', requirePerm('install', 'delete'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM install_projects WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Проект не найден' });
   await db.prepare('DELETE FROM install_projects WHERE id = ?').run(row.id);
@@ -211,7 +210,7 @@ router.delete('/projects/:id', ah(async (req, res) => {
 
 /* ---------- позиции сметы ---------- */
 
-router.post('/projects/:id/items', ah(async (req, res) => {
+router.post('/projects/:id/items', requirePerm('install', 'update'), ah(async (req, res) => {
   const p = await db.prepare('SELECT id FROM install_projects WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Проект не найден' });
   const parsed = itemFromBody(req.body || {});
@@ -222,10 +221,11 @@ router.post('/projects/:id/items', ah(async (req, res) => {
     INSERT INTO install_items (project_id, section, name, unit, qty, price_cost, price_sell, price_work, sort_order)
     VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(p.id, v.section, v.name, v.unit, v.qty, v.price_cost, v.price_sell, v.price_work, max.m + 1);
+  await audit(req.user.id, 'install.item.create', 'install_item', r.lastInsertRowid, v.name);
   res.json(await db.prepare('SELECT * FROM install_items WHERE id = ?').get(r.lastInsertRowid));
 }));
 
-router.patch('/items/:id', ah(async (req, res) => {
+router.patch('/items/:id', requirePerm('install', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM install_items WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Позиция не найдена' });
   const parsed = itemFromBody(req.body || {}, row);
@@ -237,20 +237,22 @@ router.patch('/items/:id', ah(async (req, res) => {
     .run(v.section, v.name, v.unit, v.qty, v.price_cost, v.price_sell, v.price_work, row.id);
   // пересчёт итогов проекта не требуется — считаются на лету; проект «поднять»
   await db.prepare('UPDATE install_projects SET updated_at = ? WHERE id = ?').run(nowIso(), row.project_id);
+  await audit(req.user.id, 'install.item.update', 'install_item', row.id, v.name);
   res.json(await db.prepare('SELECT * FROM install_items WHERE id = ?').get(row.id));
 }));
 
-router.delete('/items/:id', ah(async (req, res) => {
+router.delete('/items/:id', requirePerm('install', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM install_items WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Позиция не найдена' });
   await db.prepare('DELETE FROM install_items WHERE id = ?').run(row.id);
   await db.prepare('UPDATE install_projects SET updated_at = ? WHERE id = ?').run(nowIso(), row.project_id);
+  await audit(req.user.id, 'install.item.delete', 'install_item', row.id, row.name);
   res.json({ ok: true });
 }));
 
 /* ---------- экспорт сметы в CSV ---------- */
 
-router.get('/projects/:id/export.csv', ah(async (req, res) => {
+router.get('/projects/:id/export.csv', requirePerm('install', 'export'), ah(async (req, res) => {
   const p = await db.prepare(`
     SELECT p.*, c.name AS client_name FROM install_projects p
     LEFT JOIN clients c ON c.id = p.client_id WHERE p.id = ?`).get(req.params.id);
@@ -299,7 +301,7 @@ router.get('/projects/:id/export.csv', ah(async (req, res) => {
 
 /* ================= справочник ================= */
 
-router.get('/catalog', ah(async (req, res) => {
+router.get('/catalog', requirePerm('catalog', 'view'), ah(async (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   const kind = String(req.query.kind || '').trim();
   const parts = [];
@@ -312,7 +314,7 @@ router.get('/catalog', ah(async (req, res) => {
   res.json(rows);
 }));
 
-router.post('/catalog', ah(async (req, res) => {
+router.post('/catalog', requirePerm('catalog', 'create'), ah(async (req, res) => {
   const parsed = itemFromBody(req.body || {});
   if (parsed.error) return res.status(400).json({ error: parsed.error });
   const v = parsed.value;
@@ -321,10 +323,11 @@ router.post('/catalog', ah(async (req, res) => {
     INSERT INTO install_catalog (kind, section, name, unit, price_cost, price_sell, price_work)
     VALUES (?,?,?,?,?,?,?)`)
     .run(kind, v.section, v.name, v.unit, v.price_cost, v.price_sell, v.price_work);
+  await audit(req.user.id, 'catalog.create', 'install_catalog', r.lastInsertRowid, v.name);
   res.json(await db.prepare('SELECT * FROM install_catalog WHERE id = ?').get(r.lastInsertRowid));
 }));
 
-router.patch('/catalog/:id', ah(async (req, res) => {
+router.patch('/catalog/:id', requirePerm('catalog', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM install_catalog WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Позиция не найдена' });
   const parsed = itemFromBody(req.body || {}, row);
@@ -335,14 +338,15 @@ router.patch('/catalog/:id', ah(async (req, res) => {
     UPDATE install_catalog SET kind=?, section=?, name=?, unit=?, price_cost=?, price_sell=?, price_work=?
     WHERE id=?`)
     .run(kind, v.section, v.name, v.unit, v.price_cost, v.price_sell, v.price_work, row.id);
+  await audit(req.user.id, 'catalog.update', 'install_catalog', row.id, v.name);
   res.json(await db.prepare('SELECT * FROM install_catalog WHERE id = ?').get(row.id));
 }));
 
-router.delete('/catalog/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Удалять из справочника может только администратор' });
+router.delete('/catalog/:id', requirePerm('catalog', 'delete'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM install_catalog WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Позиция не найдена' });
   await db.prepare('DELETE FROM install_catalog WHERE id = ?').run(row.id);
+  await audit(req.user.id, 'catalog.delete', 'install_catalog', row.id, row.name);
   res.json({ ok: true });
 }));
 

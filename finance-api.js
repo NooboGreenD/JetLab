@@ -6,12 +6,12 @@
  */
 const express = require('express');
 const { db, FINANCE_CATEGORIES, audit } = require('./db');
+const { requirePerm } = require('./permissions');
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 const router = express.Router();
 
-const isAdmin = (req) => req.user.role === 'admin';
 const today = () => new Date().toISOString().slice(0, 10);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -74,7 +74,7 @@ async function summarize(f) {
 }
 
 /* ---------- операции ---------- */
-router.get('/transactions', ah(async (req, res) => {
+router.get('/transactions', requirePerm('finance', 'view'), ah(async (req, res) => {
   const f = parseFilters(req);
   const { sql, args } = whereClause(f);
   const rows = await db.prepare(`
@@ -95,7 +95,7 @@ router.get('/transactions', ah(async (req, res) => {
   });
 }));
 
-router.post('/transactions', ah(async (req, res) => {
+router.post('/transactions', requirePerm('finance', 'create'), ah(async (req, res) => {
   const b = req.body || {};
   const type = b.type === 'income' || b.type === 'expense' ? b.type : null;
   if (!type) return res.status(400).json({ error: 'Тип: income или expense' });
@@ -124,7 +124,7 @@ router.post('/transactions', ah(async (req, res) => {
   res.json(row);
 }));
 
-router.patch('/transactions/:id', ah(async (req, res) => {
+router.patch('/transactions/:id', requirePerm('finance', 'update'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM finance_transactions WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Операция не найдена' });
   const b = req.body || {};
@@ -150,8 +150,7 @@ router.patch('/transactions/:id', ah(async (req, res) => {
   res.json(await db.prepare('SELECT * FROM finance_transactions WHERE id = ?').get(row.id));
 }));
 
-router.delete('/transactions/:id', ah(async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Удалять операции может только администратор' });
+router.delete('/transactions/:id', requirePerm('finance', 'delete'), ah(async (req, res) => {
   const row = await db.prepare('SELECT * FROM finance_transactions WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Операция не найдена' });
   await db.prepare('DELETE FROM finance_transactions WHERE id = ?').run(row.id);
@@ -161,7 +160,7 @@ router.delete('/transactions/:id', ah(async (req, res) => {
 }));
 
 /* ---------- экспорт CSV ---------- */
-router.get('/export.csv', ah(async (req, res) => {
+router.get('/export.csv', requirePerm('finance', 'export'), ah(async (req, res) => {
   const f = parseFilters(req);
   const { sql, args } = whereClause(f);
   const rows = await db.prepare(`
