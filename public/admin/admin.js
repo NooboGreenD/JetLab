@@ -257,6 +257,7 @@
     { id: 'deals', title: 'Сделки', special: 'deals' },
     { id: 'tasks', title: 'Задачи', special: 'tasks' },
     { id: 'requests', title: 'Заявки', special: 'requests' },
+    { id: 'repair', title: 'Ремонт', special: 'repair', subtitle: 'Сервисные заявки: оборудование, статусы, запчасти, акты' },
     { id: 'chat', title: 'Чат', special: 'chat', subtitle: 'Внутренние сообщения сотрудников' },
     { group: 'Монтаж' },
     { id: 'install', title: 'Проекты', special: 'install', subtitle: 'Монтажные объекты: видеонаблюдение и электромонтаж, сметы и прибыль' },
@@ -2143,6 +2144,691 @@
     draw();
   }
 
+  /* ------------------------- СЕРВИСНЫЙ ЦЕНТР (РЕМОНТ) ------------------------- */
+
+  let repairStatusesCache = [];
+  let repairEngineersCache = [];
+  let repairRights = { create: false, update: false, delete: false };
+
+  function repairChip(statusCode) {
+    const st = repairStatusesCache.find((x) => x.code === statusCode);
+    const el = document.createElement('span');
+    el.className = 'pill';
+    el.textContent = st ? st.name : statusCode;
+    if (st) {
+      el.style.borderColor = st.color + '59';
+      el.style.color = st.color;
+      el.style.background = st.color + '1f';
+    }
+    return el;
+  }
+
+  async function renderRepairTab(body) {
+    body.innerHTML = '';
+    const filt = state.repairFilter || (state.repairFilter = { status: '', q: '' });
+
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+    const statusSel = document.createElement('select');
+    statusSel.innerHTML = '<option value="">Все статусы</option>';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'toolbar__search';
+    search.placeholder = 'Поиск: номер, модель, серийник, клиент…';
+    search.value = filt.q;
+    const newBtn = document.createElement('button');
+    newBtn.className = 'btn btn--primary';
+    newBtn.textContent = '+ Новый ремонт';
+    newBtn.hidden = true;
+    const stBtn = document.createElement('button');
+    stBtn.className = 'btn btn--ghost';
+    stBtn.textContent = '⚙ Статусы';
+    stBtn.hidden = true;
+    bar.append(statusSel, search, newBtn, stBtn);
+    body.appendChild(bar);
+
+    const cards = document.createElement('div');
+    cards.className = 'stat-cards';
+    const listCard = document.createElement('div');
+    listCard.className = 'card';
+    body.append(cards, listCard);
+
+    statusSel.addEventListener('change', () => { filt.status = statusSel.value; draw(); });
+    search.addEventListener('input', debounce(() => { filt.q = search.value.trim(); draw(); }, 300));
+    newBtn.addEventListener('click', () => openRepairModal(null, () => draw()));
+    stBtn.addEventListener('click', () => openRepairStatusesModal(() => draw()));
+
+    async function draw() {
+      const qs = new URLSearchParams();
+      if (filt.status) qs.set('status', filt.status);
+      if (filt.q) qs.set('q', filt.q);
+      let data;
+      try { data = await api('/api/repair/orders' + (qs.toString() ? '?' + qs : '')); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); return; }
+
+      repairStatusesCache = data.statuses || [];
+      repairEngineersCache = data.engineers || [];
+      repairRights = data.rights || repairRights;
+      newBtn.hidden = !repairRights.create;
+      stBtn.hidden = !repairRights.update;
+
+      // фильтр статусов (пересобираем, сохраняя выбор)
+      const keep = statusSel.value;
+      statusSel.innerHTML = '<option value="">Все статусы</option>'
+        + repairStatusesCache.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('');
+      statusSel.value = keep;
+
+      const orders = data.orders || [];
+      const isClosed = (o) => ['closed', 'cancelled', 'issued'].includes(o.status);
+      const active = orders.filter((o) => !isClosed(o));
+      const today = new Date().toISOString().slice(0, 10);
+      const overdue = active.filter((o) => o.due_date && o.due_date < today);
+      const inWork = active.filter((o) => ['wait_diag', 'diagnosis', 'wait_approval', 'wait_parts', 'repair', 'testing'].includes(o.status));
+      const ready = orders.filter((o) => o.status === 'ready');
+
+      cards.innerHTML = '';
+      cards.append(
+        statCard('Активных', String(active.length), 'заказов в работе', 'var(--blue)'),
+        statCard('В ремонте', String(inWork.length), 'диагностика и работы', 'var(--gold)'),
+        statCard('Готовы к выдаче', String(ready.length), 'ждут клиента', 'var(--ok)'),
+        statCard('Просроченные', String(overdue.length), 'срок вышел', overdue.length ? 'var(--red)' : 'var(--white)'),
+      );
+
+      listCard.innerHTML = '<div class="card__title">Сервисные заявки</div>';
+      if (!orders.length) {
+        listCard.appendChild(noteEl(filt.q || filt.status
+          ? 'Ничего не найдено — измените фильтр.'
+          : 'Заказов на ремонт нет. Нажмите «+ Новый ремонт», чтобы зарегистрировать поступившее оборудование.'));
+        return;
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'table';
+      tbl.innerHTML = '<thead><tr><th>№</th><th>Клиент</th><th>Оборудование</th><th>Статус</th><th>Инженер</th><th>Стоимость</th><th>Срок</th></tr></thead><tbody></tbody>';
+      const tb = tbl.querySelector('tbody');
+      orders.forEach((o) => {
+        const tr = document.createElement('tr');
+        tr.style.cursor = 'pointer';
+        tr.title = 'Открыть заказ';
+        tr.addEventListener('click', () => openRepairModal(o.id, () => draw()));
+
+        const numTd = document.createElement('td');
+        numTd.className = 'table__mono';
+        numTd.textContent = o.number;
+        tr.appendChild(numTd);
+
+        const cliTd = document.createElement('td');
+        cliTd.className = 'table__muted';
+        cliTd.textContent = o.client_name || '—';
+        tr.appendChild(cliTd);
+
+        const unitTd = document.createElement('td');
+        const unitMain = document.createElement('div');
+        unitMain.className = 'table__main';
+        unitMain.textContent = [o.manufacturer, o.model].filter(Boolean).join(' ')
+          || o.unit_type || '—';
+        unitTd.appendChild(unitMain);
+        if (o.serial) {
+          const sn = document.createElement('div');
+          sn.className = 'table__muted';
+          sn.textContent = 'SN: ' + o.serial;
+          unitTd.appendChild(sn);
+        }
+        tr.appendChild(unitTd);
+
+        const stTd = document.createElement('td');
+        stTd.appendChild(repairChip(o.status));
+        tr.appendChild(stTd);
+
+        const engTd = document.createElement('td');
+        engTd.className = 'table__muted';
+        engTd.textContent = o.engineer_name || '—';
+        tr.appendChild(engTd);
+
+        const priceTd = document.createElement('td');
+        priceTd.textContent = o.price ? fmtMoney(o.price) : '—';
+        if (o.price_approved && o.price) {
+          priceTd.title = 'Согласовано с клиентом';
+          priceTd.style.color = 'var(--ok)';
+        }
+        tr.appendChild(priceTd);
+
+        const dueTd = document.createElement('td');
+        dueTd.textContent = o.due_date || '—';
+        if (!isClosed(o) && o.due_date && o.due_date < today) dueTd.style.color = 'var(--red)';
+        tr.appendChild(dueTd);
+
+        tb.appendChild(tr);
+      });
+      wrap.appendChild(tbl);
+      listCard.appendChild(wrap);
+    }
+
+    await draw();
+  }
+
+  /* ---------- карточка заказа на ремонт ---------- */
+  async function openRepairModal(id, afterSave) {
+    openModal(id ? 'Заказ на ремонт' : 'Новый ремонт', async (m, close) => {
+      m.innerHTML = '<p class="empty-note">Загрузка…</p>';
+      let order = null;
+      if (id) {
+        try { order = await api('/api/repair/orders/' + id); }
+        catch (e) { m.innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+      }
+      m.innerHTML = '';
+
+      // --- заголовок: номер + статус-чип ---
+      const head = document.createElement('div');
+      head.className = 'row-actions';
+      head.style.marginBottom = '12px';
+      if (order) {
+        const num = document.createElement('strong');
+        num.textContent = order.number;
+        head.appendChild(num);
+        head.appendChild(repairChip(order.status));
+        const cli = document.createElement('span');
+        cli.className = 'empty-note';
+        cli.textContent = `${order.client_name}${order.client_phone ? ' · ' + order.client_phone : ''}`;
+        head.appendChild(cli);
+      }
+      m.appendChild(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+      m.appendChild(grid);
+      const mkField = (label, node) => {
+        const wrap = document.createElement('label');
+        wrap.className = 'field';
+        wrap.innerHTML = `<span>${esc(label)}</span>`;
+        wrap.appendChild(node);
+        grid.appendChild(wrap);
+        return node;
+      };
+
+      // --- клиент / оборудование ---
+      const clientSel = document.createElement('select');
+      if (order) {
+        clientSel.innerHTML = `<option value="${order.client_id}">${esc(order.client_name)}</option>`;
+        clientSel.disabled = true;
+      } else {
+        await loadClientsForSelect(clientSel, 'Выберите клиента…');
+      }
+      mkField('Клиент *', clientSel);
+
+      const unitType = document.createElement('input');
+      unitType.value = order ? order.unit_type : '';
+      unitType.placeholder = 'Принтер, МФУ, ПК, ноутбук…';
+      mkField('Тип устройства', unitType);
+
+      const manufacturer = document.createElement('input');
+      manufacturer.value = order ? order.manufacturer : '';
+      manufacturer.placeholder = 'HP, Canon, Samsung…';
+      mkField('Производитель', manufacturer);
+
+      const model = document.createElement('input');
+      model.value = order ? order.model : '';
+      mkField('Модель', model);
+
+      const serial = document.createElement('input');
+      serial.value = order ? order.serial : '';
+      mkField('Серийный номер', serial);
+
+      const engSel = document.createElement('select');
+      engSel.innerHTML = '<option value="">Не назначен</option>';
+      if (!repairEngineersCache.length) {
+        try { repairEngineersCache = (await api('/api/repair/orders')).engineers || []; } catch { /* ignore */ }
+      }
+      repairEngineersCache.forEach((u) => {
+        const o = document.createElement('option');
+        o.value = u.id;
+        o.textContent = u.full_name || u.username;
+        engSel.appendChild(o);
+      });
+      if (order && order.engineer_id) engSel.value = String(order.engineer_id);
+      mkField('Инженер', engSel);
+
+      const due = document.createElement('input');
+      due.type = 'date';
+      due.value = order && order.due_date ? order.due_date : '';
+      mkField('Срок готовности', due);
+
+      const warranty = document.createElement('input');
+      warranty.type = 'date';
+      warranty.value = order && order.warranty_until ? order.warranty_until : '';
+      mkField('Гарантия до', warranty);
+
+      const price = document.createElement('input');
+      price.type = 'number'; price.min = 0;
+      price.value = order ? order.price : 0;
+      mkField('Стоимость, ₽', price);
+
+      const approved = document.createElement('input');
+      approved.type = 'checkbox';
+      approved.checked = !!(order && order.price_approved);
+      const apWrap = document.createElement('label');
+      apWrap.className = 'field';
+      apWrap.innerHTML = '<span>Согласовано с клиентом</span>';
+      apWrap.appendChild(approved);
+      grid.appendChild(apWrap);
+
+      // статус — только у существующего заказа
+      let statusSel = null;
+      if (order) {
+        statusSel = document.createElement('select');
+        repairStatusesCache.forEach((x) => {
+          const o = document.createElement('option');
+          o.value = x.code; o.textContent = x.name;
+          statusSel.appendChild(o);
+        });
+        statusSel.value = order.status;
+        mkField('Статус', statusSel);
+      }
+
+      const complaint = document.createElement('textarea');
+      complaint.rows = 2;
+      complaint.value = order ? order.complaint : '';
+      complaint.placeholder = 'Неисправность со слов клиента…';
+      const cWrap = document.createElement('label');
+      cWrap.className = 'field';
+      cWrap.innerHTML = '<span>Жалоба клиента</span>';
+      cWrap.appendChild(complaint);
+      m.appendChild(cWrap);
+
+      const diagnosis = document.createElement('textarea');
+      diagnosis.rows = 3;
+      diagnosis.value = order ? order.diagnosis : '';
+      diagnosis.placeholder = 'Первичная диагностика, ход ремонта…';
+      const dWrap = document.createElement('label');
+      dWrap.className = 'field';
+      dWrap.innerHTML = '<span>Диагностика / работы</span>';
+      dWrap.appendChild(diagnosis);
+      m.appendChild(dWrap);
+
+      // --- кнопки ---
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+      actions.style.marginTop = '14px';
+      m.appendChild(actions);
+
+      if (!order) {
+        const createBtn = document.createElement('button');
+        createBtn.className = 'btn btn--primary';
+        createBtn.textContent = 'Зарегистрировать ремонт';
+        createBtn.addEventListener('click', async () => {
+          try {
+            const r = await api('/api/repair/orders', { method: 'POST', body: {
+              client_id: Number(clientSel.value) || null,
+              unit_type: unitType.value, manufacturer: manufacturer.value,
+              model: model.value, serial: serial.value,
+              complaint: complaint.value, due_date: due.value || null,
+            } });
+            close();
+            toast('Создан ' + r.number);
+            openRepairModal(r.id, afterSave);
+            if (afterSave) afterSave();
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        actions.appendChild(createBtn);
+        return;
+      }
+
+      // --- существующий заказ: запчасти ---
+      const partsCard = document.createElement('div');
+      partsCard.className = 'card';
+      partsCard.style.marginTop = '14px';
+      partsCard.innerHTML = '<div class="card__title">Запчасти</div>';
+      m.appendChild(partsCard);
+      const rights = order.rights || repairRights;
+
+      async function reloadOrder() {
+        try { order = await api('/api/repair/orders/' + id); return true; }
+        catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); return false; }
+      }
+
+      function drawParts() {
+        partsCard.querySelectorAll('.table-wrap, .empty-note, .row-actions').forEach((x) => x.remove());
+        if (!order.parts.length) {
+          partsCard.appendChild(noteEl('Запчасти не добавлялись.'));
+        } else {
+          const wrap = document.createElement('div');
+          wrap.className = 'table-wrap';
+          const tbl = document.createElement('table');
+          tbl.className = 'table';
+          tbl.innerHTML = '<thead><tr><th>Наименование</th><th>Кол-во</th><th>Цена, ₽</th><th>Сумма, ₽</th><th></th></tr></thead><tbody></tbody>';
+          const tb = tbl.querySelector('tbody');
+          order.parts.forEach((pt) => {
+            const tr = document.createElement('tr');
+            const nameTd = document.createElement('td');
+            const nameIn = document.createElement('input');
+            nameIn.value = pt.name;
+            nameTd.appendChild(nameIn);
+            const qtyTd = document.createElement('td');
+            const qtyIn = document.createElement('input');
+            qtyIn.type = 'number'; qtyIn.min = 0; qtyIn.step = 'any'; qtyIn.value = pt.qty;
+            qtyTd.appendChild(qtyIn);
+            const priceTd = document.createElement('td');
+            const priceIn = document.createElement('input');
+            priceIn.type = 'number'; priceIn.min = 0; priceIn.value = pt.price;
+            priceTd.appendChild(priceIn);
+            const sumTd = document.createElement('td');
+            sumTd.textContent = fmtMoney(pt.qty * pt.price);
+            const actTd = document.createElement('td');
+            const saveP = document.createElement('button');
+            saveP.className = 'btn btn--sm btn--ghost';
+            saveP.textContent = '💾';
+            saveP.title = 'Сохранить строку';
+            saveP.addEventListener('click', async () => {
+              try {
+                await api('/api/repair/parts/' + pt.id, { method: 'PATCH', body: { name: nameIn.value, qty: Number(qtyIn.value), price: Number(priceIn.value) } });
+                if (await reloadOrder()) { drawParts(); drawTotal(); toast('Запчасть обновлена'); }
+              } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+            });
+            const delP = document.createElement('button');
+            delP.className = 'btn btn--sm btn--ghost';
+            delP.textContent = '✕';
+            delP.title = 'Удалить позицию';
+            delP.addEventListener('click', async () => {
+              if (!confirm('Удалить позицию «' + pt.name + '»?')) return;
+              try {
+                await api('/api/repair/parts/' + pt.id, { method: 'DELETE' });
+                if (await reloadOrder()) { drawParts(); drawTotal(); toast('Позиция удалена'); }
+              } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+            });
+            actTd.append(saveP, delP);
+            tr.append(nameTd, qtyTd, priceTd, sumTd, actTd);
+            tb.appendChild(tr);
+          });
+          wrap.appendChild(tbl);
+          partsCard.appendChild(wrap);
+        }
+        // добавление
+        const add = document.createElement('div');
+        add.className = 'row-actions';
+        const aName = document.createElement('input');
+        aName.placeholder = 'Наименование';
+        const aQty = document.createElement('input');
+        aQty.type = 'number'; aQty.min = 0; aQty.step = 'any'; aQty.value = 1; aQty.style.width = '80px';
+        const aPrice = document.createElement('input');
+        aPrice.type = 'number'; aPrice.min = 0; aPrice.value = 0; aPrice.style.width = '110px';
+        const aBtn = document.createElement('button');
+        aBtn.className = 'btn btn--sm btn--primary';
+        aBtn.textContent = '+ Запчасть';
+        aBtn.addEventListener('click', async () => {
+          try {
+            await api('/api/repair/orders/' + id + '/parts', { method: 'POST', body: { name: aName.value, qty: Number(aQty.value), price: Number(aPrice.value) } });
+            if (await reloadOrder()) { drawParts(); drawTotal(); toast('Запчасть добавлена'); }
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        add.append(aName, aQty, aPrice, aBtn);
+        if (rights.update) partsCard.appendChild(add);
+      }
+
+      let totalEl = null;
+      function drawTotal() {
+        if (totalEl) totalEl.remove();
+        totalEl = document.createElement('div');
+        totalEl.className = 'row-actions';
+        totalEl.style.marginTop = '8px';
+        const t = document.createElement('strong');
+        t.textContent = 'Запчасти: ' + fmtMoney(order.parts_total || 0);
+        totalEl.appendChild(t);
+        partsCard.appendChild(totalEl);
+      }
+
+      // --- ход работ (таймлайн) ---
+      const evCard = document.createElement('div');
+      evCard.className = 'card';
+      evCard.style.marginTop = '14px';
+      evCard.innerHTML = '<div class="card__title">Ход работ</div>';
+      m.appendChild(evCard);
+
+      function drawEvents() {
+        evCard.querySelectorAll('.repair-events, .row-actions').forEach((x) => x.remove());
+        const list = document.createElement('div');
+        list.className = 'repair-events';
+        order.events.forEach((ev) => {
+          const row = document.createElement('div');
+          row.className = 'repair-event';
+          const meta = document.createElement('div');
+          meta.className = 'repair-event__meta';
+          let label;
+          if (ev.kind === 'status') {
+            label = 'Статус: ' + (ev.from_status_name || ev.from_status || '—') + ' → ' + (ev.to_status_name || ev.to_status || '—');
+          } else if (ev.kind === 'create') {
+            label = 'Заказ зарегистрирован';
+          } else {
+            label = (ev.kind === 'work' ? 'Работы: ' : 'Заметка: ') + (ev.user_name || '');
+          }
+          meta.textContent = label + (ev.kind !== 'status' && ev.kind !== 'create' && ev.user_name ? '' : '')
+            + ' · ' + String(ev.created_at || '').slice(0, 16).replace('T', ' ');
+          row.appendChild(meta);
+          if (ev.text) {
+            const txt = document.createElement('div');
+            txt.textContent = ev.text;
+            row.appendChild(txt);
+          }
+          list.appendChild(row);
+        });
+        if (!order.events.length) list.appendChild(noteEl('Событий пока нет.'));
+        evCard.appendChild(list);
+
+        if (rights.update) {
+          const add = document.createElement('div');
+          add.className = 'row-actions';
+          const kindSel = document.createElement('select');
+          kindSel.innerHTML = '<option value="note">Заметка</option><option value="work">Выполненные работы</option>';
+          const evText = document.createElement('input');
+          evText.placeholder = 'Что сделано / что планируется…';
+          evText.style.flex = '1';
+          const evBtn = document.createElement('button');
+          evBtn.className = 'btn btn--sm btn--primary';
+          evBtn.textContent = 'Добавить';
+          evBtn.addEventListener('click', async () => {
+            try {
+              await api('/api/repair/orders/' + id + '/events', { method: 'POST', body: { kind: kindSel.value, text: evText.value } });
+              if (await reloadOrder()) { drawEvents(); toast('Запись добавлена'); }
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          add.append(kindSel, evText, evBtn);
+          evCard.appendChild(add);
+        }
+      }
+
+      // --- кнопки действий ---
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'btn btn--primary';
+      saveBtn.textContent = 'Сохранить';
+      saveBtn.addEventListener('click', async () => {
+        const body = {
+          unit_type: unitType.value, manufacturer: manufacturer.value,
+          model: model.value, serial: serial.value,
+          complaint: complaint.value, diagnosis: diagnosis.value,
+          due_date: due.value || null, warranty_until: warranty.value || null,
+          price: Number(price.value) || 0, price_approved: approved.checked,
+          engineer_id: engSel.value ? Number(engSel.value) : null,
+        };
+        if (statusSel) body.status = statusSel.value;
+        try {
+          order = await api('/api/repair/orders/' + id, { method: 'PATCH', body });
+          toast('Заказ сохранён');
+          drawParts(); drawTotal(); drawEvents();
+          if (afterSave) afterSave();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+
+      const actBtn = document.createElement('button');
+      actBtn.className = 'btn btn--ghost';
+      actBtn.textContent = 'Акт работ (печать)';
+      actBtn.addEventListener('click', () => openRepairAct(order));
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn btn--danger';
+      delBtn.textContent = 'Удалить';
+      delBtn.hidden = !rights.delete;
+      delBtn.addEventListener('click', async () => {
+        if (!confirm('Удалить заказ ' + order.number + ' вместе с запчастями и историей?')) return;
+        try {
+          await api('/api/repair/orders/' + id, { method: 'DELETE' });
+          close();
+          toast('Заказ удалён');
+          if (afterSave) afterSave();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+
+      actions.append(saveBtn, actBtn, delBtn);
+      if (!rights.update) { saveBtn.disabled = true; saveBtn.title = 'Нет прав на редактирование'; }
+
+      drawParts(); drawTotal(); drawEvents();
+    });
+  }
+
+  /* ---------- настройка статусов ---------- */
+  function openRepairStatusesModal(afterSave) {
+    openModal('Статусы ремонта', async (m, close) => {
+      m.innerHTML = '<p class="empty-note">Загрузка…</p>';
+      let statuses = [];
+      try { statuses = await api('/api/repair/statuses'); }
+      catch (e) { m.innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+      m.innerHTML = '<p class="empty-note">Статусы применяются к заказам: порядок, название и цвет. Код нельзя менять — он связан с уже созданными заказами.</p>';
+
+      const list = document.createElement('div');
+      m.appendChild(list);
+
+      function drawList() {
+        list.innerHTML = '';
+        statuses.forEach((st) => {
+          const row = document.createElement('div');
+          row.className = 'row-actions';
+          row.style.marginBottom = '8px';
+          const color = document.createElement('input');
+          color.type = 'color';
+          color.value = st.color;
+          color.style.width = '42px';
+          color.style.padding = '0';
+          color.addEventListener('change', async () => {
+            try {
+              await api('/api/repair/statuses/' + st.id, { method: 'PATCH', body: { color: color.value } });
+              toast('Цвет обновлён');
+              if (afterSave) afterSave();
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          const name = document.createElement('input');
+          name.value = st.name;
+          name.style.flex = '1';
+          name.addEventListener('change', async () => {
+            try {
+              await api('/api/repair/statuses/' + st.id, { method: 'PATCH', body: { name: name.value } });
+              toast('Название обновлено');
+              if (afterSave) afterSave();
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          const sort = document.createElement('input');
+          sort.type = 'number'; sort.min = 0; sort.value = st.sort_order;
+          sort.style.width = '70px';
+          sort.title = 'Порядок';
+          sort.addEventListener('change', async () => {
+            try {
+              await api('/api/repair/statuses/' + st.id, { method: 'PATCH', body: { sort_order: Number(sort.value) } });
+              if (afterSave) afterSave();
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          const code = document.createElement('span');
+          code.className = 'empty-note';
+          code.textContent = st.code;
+          const del = document.createElement('button');
+          del.className = 'btn btn--sm btn--ghost';
+          del.textContent = '✕';
+          del.title = 'Удалить статус';
+          del.addEventListener('click', async () => {
+            if (!confirm('Удалить статус «' + st.name + '»?')) return;
+            try {
+              await api('/api/repair/statuses/' + st.id, { method: 'DELETE' });
+              statuses = statuses.filter((x) => x.id !== st.id);
+              drawList();
+              toast('Статус удалён');
+              if (afterSave) afterSave();
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          row.append(color, name, sort, code, del);
+          list.appendChild(row);
+        });
+      }
+      drawList();
+
+      // добавление нового статуса
+      const add = document.createElement('div');
+      add.className = 'row-actions';
+      add.style.marginTop = '12px';
+      const nCode = document.createElement('input');
+      nCode.placeholder = 'код (latin, a-z)';
+      nCode.style.width = '140px';
+      const nName = document.createElement('input');
+      nName.placeholder = 'Название';
+      nName.style.flex = '1';
+      const nColor = document.createElement('input');
+      nColor.type = 'color';
+      nColor.value = '#0ea5e9';
+      nColor.style.width = '42px'; nColor.style.padding = '0';
+      const nBtn = document.createElement('button');
+      nBtn.className = 'btn btn--sm btn--primary';
+      nBtn.textContent = '+ Добавить';
+      nBtn.addEventListener('click', async () => {
+        try {
+          const st = await api('/api/repair/statuses', { method: 'POST', body: { code: nCode.value, name: nName.value, color: nColor.value } });
+          statuses.push(st);
+          drawList();
+          nCode.value = ''; nName.value = '';
+          toast('Статус добавлен');
+          if (afterSave) afterSave();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      add.append(nCode, nName, nColor, nBtn);
+      m.appendChild(add);
+    });
+  }
+
+  /* ---------- акт выполненных работ (печать) ---------- */
+  function openRepairAct(order) {
+    const partsRows = (order.parts || []).map((p) =>
+      `<tr><td>${esc(p.name)}</td><td class="r">${esc(String(p.qty))}</td><td class="r">${esc(fmtMoney(p.price))}</td><td class="r">${esc(fmtMoney(p.qty * p.price))}</td></tr>`).join('');
+    const statusName = (repairStatusesCache.find((x) => x.code === order.status) || {}).name || order.status;
+    const html = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Акт ${esc(order.number)}</title><style>
+      body{font-family:Arial,sans-serif;color:#111;margin:32px;font-size:14px}
+      h1{font-size:20px;margin:0 0 4px} .muted{color:#555}
+      table{width:100%;border-collapse:collapse;margin:14px 0}
+      th,td{border:1px solid #999;padding:6px 8px;text-align:left}
+      th{background:#f2f2f2} .r{text-align:right}
+      .sign{display:flex;justify-content:space-between;margin-top:40px}
+      .line{border-bottom:1px solid #333;width:200px;display:inline-block}
+      @media print{button{display:none}}
+    </style></head><body>
+      <div style="display:flex;justify-content:space-between">
+        <div><strong>JetLab</strong><div class="muted">Сервисный центр, Псков</div></div>
+        <div class="muted">${esc(new Date().toISOString().slice(0, 10))}</div>
+      </div>
+      <h1>АКТ ВЫПОЛНЕННЫХ РАБОТ № ${esc(order.number)}</h1>
+      <div class="muted">Статус: ${esc(statusName)}${order.warranty_until ? ' · Гарантия до ' + esc(order.warranty_until) : ''}</div>
+      <p><strong>Заказчик:</strong> ${esc(order.client_name)}${order.client_phone ? ', ' + esc(order.client_phone) : ''}</p>
+      <p><strong>Изделие:</strong> ${esc([order.unit_type, order.manufacturer, order.model].filter(Boolean).join(' '))}${order.serial ? ', SN ' + esc(order.serial) : ''}</p>
+      <p><strong>Заявленная неисправность:</strong> ${esc(order.complaint || '—')}</p>
+      <p><strong>Выполненные работы:</strong> ${esc(order.diagnosis || '—')}</p>
+      ${partsRows ? `<table><thead><tr><th>Запчасти и материалы</th><th class="r">Кол-во</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead><tbody>${partsRows}</tbody></table>` : ''}
+      <p style="text-align:right;font-size:16px"><strong>ИТОГО: ${esc(fmtMoney(order.price))}</strong>${order.price_approved ? ' <span class="muted">(согласовано с клиентом)</span>' : ''}</p>
+      <div class="sign">
+        <div>Исполнитель <span class="line">&nbsp;</span></div>
+        <div>Заказчик <span class="line">&nbsp;</span></div>
+      </div>
+      <button onclick="window.print()" style="margin-top:24px;padding:8px 16px">Печать</button>
+    </body></html>`;
+    let w = null;
+    try { w = window.open('', '_blank'); } catch { w = null; }
+    if (!w) { toast('Разрешите всплывающие окна — акт откроется для печати', true); return; }
+    w.document.write(html);
+    w.document.close();
+  }
+
   /* ======================================================================
      КАРКАС: вкладки, меню, вход
      ====================================================================== */
@@ -2185,6 +2871,7 @@
         case 'requests': renderRequestsTab(body); break;
         case 'chat': renderChatTab(body); break;
         case 'finance': renderFinanceTab(body); break;
+        case 'repair': renderRepairTab(body); break;
         case 'install': renderInstallTab(body); break;
         case 'catalog': renderCatalogTab(body); break;
         case 'users': renderUsersTab(body); break;

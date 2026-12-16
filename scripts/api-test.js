@@ -358,7 +358,7 @@ async function main() {
     r = await req('GET', '/api/crm/roles', { token: AT2 });
     check('справочник ролей: 13 ролей', r.status === 200 && r.data.roles.length === 13,
       `got ${r.data.roles && r.data.roles.length}`);
-    check('матрица прав: 11 модулей', r.status === 200 && r.data.matrix.length === 11,
+    check('матрица прав: 12 модулей', r.status === 200 && r.data.matrix.length === 12,
       `got ${r.data.matrix && r.data.matrix.length}`);
     r = await req('GET', '/api/crm/users', { token: AT2 });
     check('миграция старой БД: данные сохранены, CHECK снят',
@@ -403,6 +403,124 @@ async function main() {
     check('неизвестная роль → 400', r.status === 400);
     r = await req('DELETE', `/api/crm/users/${BUID}`, { token: AT2 });
     check('сотрудник с новой ролью удаляется', r.status === 200);
+
+    console.log('\n== Сервисный центр (ремонт) ==');
+    r = await req('GET', '/api/repair/orders', { token: MT });
+    check('список ремонтов: 12 статусов и права менеджера',
+      r.status === 200 && r.data.statuses.length === 12 && r.data.rights.create === true,
+      `st=${r.data.statuses && r.data.statuses.length}`);
+    const STNEW = (r.data.statuses.find((x) => x.code === 'new') || {}).id;
+    const STDIAG = (r.data.statuses.find((x) => x.code === 'diagnosis') || {}).id;
+    check('статусы: new и diagnosis в справочнике', !!STNEW && !!STDIAG);
+
+    r = await req('POST', '/api/repair/orders', { token: MT, body: {
+      client_id: CID, unit_type: 'Принтер', manufacturer: 'HP', model: 'LaserJet M404',
+      serial: 'SN-777', complaint: 'Не печатает, полосы при печати',
+    } });
+    check('создание заказа: номер Р-0001, статус new',
+      r.status === 200 && r.data.number === 'Р-0001' && r.data.status === 'new',
+      JSON.stringify(r.data && r.data.number ? r.data.number : r.data));
+    check('событие «зарегистрировано» в таймлайне',
+      r.data.events.length >= 1 && r.data.events[0].kind === 'create');
+    const ROID = r.data.id;
+
+    r = await req('POST', '/api/repair/orders', { token: MT, body: { unit_type: 'ПК' } });
+    check('заказ без клиента → 400', r.status === 400);
+    r = await req('POST', '/api/repair/orders', { token: MT, body: { client_id: CID, status: 'alien' } });
+    check('заказ с неизвестным статусом → 400', r.status === 400);
+
+    r = await req('PATCH', '/api/repair/orders/' + ROID, { token: MT,
+      body: { diagnosis: 'Заменён фотобарабан, прогон теста', status: 'diagnosis' } });
+    check('диагностика и смена статуса',
+      r.status === 200 && r.data.status === 'diagnosis' && r.data.diagnosis.includes('фотобарабан'));
+    check('событие статуса from → to записано',
+      r.data.events.some((e) => e.kind === 'status' && e.from_status === 'new' && e.to_status === 'diagnosis'));
+
+    r = await req('PATCH', '/api/repair/orders/' + ROID, { token: MT, body: { status: 'alien' } });
+    check('неизвестный статус → 400', r.status === 400);
+
+    r = await req('GET', '/api/auth/me', { token: MT });
+    const MID = r.data.id;
+    r = await req('PATCH', '/api/repair/orders/' + ROID, { token: MT, body: { engineer_id: MID } });
+    check('назначение инженера',
+      r.status === 200 && r.data.engineer_id === MID && !!r.data.engineer_name, JSON.stringify(r.data && r.data.engineer_name));
+
+    r = await req('POST', '/api/repair/orders/' + ROID + '/parts', { token: MT,
+      body: { name: 'Фотобарабан', qty: 1, price: 4500 } });
+    check('запчасть добавлена', r.status === 200 && r.data.id, String(r.status));
+    const RP = r.data.id;
+    r = await req('PATCH', '/api/repair/parts/' + RP, { token: MT, body: { price: 4700 } });
+    check('цена запчасти обновлена', r.status === 200 && r.data.price === 4700);
+    r = await req('POST', '/api/repair/orders/' + ROID + '/parts', { token: MT, body: { name: 'x' } });
+    check('запчасть без названия → 400', r.status === 400);
+
+    r = await req('POST', '/api/repair/orders/' + ROID + '/events', { token: MT,
+      body: { kind: 'work', text: 'Фотобарабан заманен, тест печати ОК' } });
+    check('запись хода работ', r.status === 200 && r.data.kind === 'work');
+    r = await req('POST', '/api/repair/orders/' + ROID + '/events', { token: MT, body: { text: '' } });
+    check('пустая запись → 400', r.status === 400);
+
+    r = await req('GET', '/api/repair/orders/' + ROID, { token: MT });
+    check('карточка: запчасти, сумма, события',
+      r.status === 200 && r.data.parts.length === 1 && r.data.parts_total === 4700 && r.data.events.length >= 3,
+      `parts=${r.data.parts && r.data.parts.length} ev=${r.data.events && r.data.events.length}`);
+
+    r = await req('PATCH', '/api/repair/orders/' + ROID, { token: MT,
+      body: { price: 6700, price_approved: true, warranty_until: '2027-05-30', due_date: '2026-12-10' } });
+    check('стоимость, согласование и гарантия',
+      r.status === 200 && r.data.price === 6700 && r.data.price_approved === 1
+      && r.data.warranty_until === '2027-05-30' && r.data.due_date === '2026-12-10');
+    r = await req('PATCH', '/api/repair/orders/' + ROID, { token: MT, body: { due_date: '30.12.2026' } });
+    check('некорректный срок → 400', r.status === 400);
+
+    // роль без прав на ремонт (accountant — только view)
+    r = await req('POST', '/api/crm/users', { token: AT2,
+      body: { username: 'buh2', password: 'pass12345', role: 'accountant', full_name: 'Бухгалтер' } });
+    check('создан бухгалтер', r.status === 200);
+    const BUID2 = r.data.id;
+    r = await req('POST', '/api/auth/login', { body: { username: 'buh2', password: 'pass12345' } });
+    const BT = r.data.token;
+    r = await req('GET', '/api/repair/orders', { token: BT });
+    check('бухгалтер видит список (view без create)', r.status === 200 && r.data.rights.create === false);
+    r = await req('PATCH', '/api/repair/orders/' + ROID, { token: BT, body: { price: 1 } });
+    check('бухгалтер не правит заказ → 403', r.status === 403);
+    r = await req('POST', '/api/repair/statuses', { token: BT, body: { code: 'x1', name: 'X' } });
+    check('бухгалтер не настраивает статусы → 403', r.status === 403);
+    r = await req('DELETE', '/api/crm/users/' + BUID2, { token: AT2 });
+    check('бухгалтер удалён', r.status === 200);
+
+    // настройка статусов
+    r = await req('POST', '/api/repair/statuses', { token: AT2,
+      body: { code: 'wait_client', name: 'Ждём клиента', color: '#0ea5e9' } });
+    check('новый статус создан (порядок 13)', r.status === 200 && r.data.sort_order === 13,
+      JSON.stringify(r.data && r.data.sort_order !== undefined ? r.data.sort_order : r.data));
+    const STID = r.data.id;
+    r = await req('POST', '/api/repair/statuses', { token: AT2, body: { code: 'wait_client', name: 'Дубль' } });
+    check('дубликат кода → 400', r.status === 400);
+    r = await req('POST', '/api/repair/statuses', { token: AT2, body: { code: 'BAD CODE!', name: 'X' } });
+    check('некорректный код → 400', r.status === 400);
+    r = await req('PATCH', '/api/repair/statuses/' + STID, { token: AT2, body: { name: 'Ждём решение клиента' } });
+    check('статус переименован', r.status === 200 && r.data.name === 'Ждём решение клиента');
+    r = await req('PATCH', '/api/repair/statuses/' + STID, { token: AT2, body: { color: 'red' } });
+    check('некорректный цвет → 400', r.status === 400);
+    r = await req('DELETE', '/api/repair/statuses/' + STDIAG, { token: AT2 });
+    check('используемый статус не удаляется → 400', r.status === 400, String(r.status));
+    r = await req('DELETE', '/api/repair/statuses/' + STID, { token: AT2 });
+    check('свободный статус удаляется', r.status === 200);
+
+    // удаление заказа
+    r = await req('DELETE', '/api/repair/orders/' + ROID, { token: MT });
+    check('менеджер не удаляет заказ → 403', r.status === 403);
+    r = await req('DELETE', '/api/repair/orders/' + ROID, { token: AT2 });
+    check('админ удаляет заказ', r.status === 200);
+    r = await req('GET', '/api/repair/orders/' + ROID, { token: AT2 });
+    check('удалённый заказ → 404', r.status === 404);
+
+    r = await req('GET', '/api/crm/audit', { token: AT2 });
+    check('аудит: repair.create, repair.status, repair.status.create',
+      r.data.some((a) => a.action === 'repair.create')
+      && r.data.some((a) => a.action === 'repair.status')
+      && r.data.some((a) => a.action === 'repair.status.create'));
 
     console.log('\n== Защита: лимиты и заголовки ==');
     const attempts = [];

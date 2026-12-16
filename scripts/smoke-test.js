@@ -203,6 +203,27 @@ async function testAdmin() {
     '/api/crm/deals': { body: FIX.deals },
     '/api/crm/activities': { body: FIX.activities },
     '/api/crm/users': { body: FIX.users },
+    '/api/repair/orders': { body: {
+      orders: [{
+        id: 1, number: 'Р-0001', client_id: 1, client_name: 'Интегро Клиент', client_phone: '',
+        deal_id: null, unit_type: 'Принтер', manufacturer: 'HP', model: 'LaserJet M404',
+        serial: 'SN-9', complaint: 'Не печатает', diagnosis: '', engineer_id: null, engineer_name: null,
+        status: 'new', price: 4500, price_approved: 1, due_date: null, warranty_until: null,
+        created_at: '2026-11-30 10:00:00', updated_at: '2026-11-30 10:00:00', closed_at: null,
+        parts: [], events: [], parts_total: 0,
+        rights: { create: true, update: true, delete: true },
+      }],
+      statuses: [
+        { id: 1, code: 'new', name: 'Новая заявка', color: '#3b82f6', sort_order: 1 },
+        { id: 2, code: 'ready', name: 'Готова к выдаче', color: '#22c55e', sort_order: 9 },
+      ],
+      engineers: [{ id: 2, username: 'manager', full_name: 'Менеджер' }],
+      rights: { create: true, update: true, delete: true },
+    } },
+    '/api/repair/statuses': { body: [
+      { id: 1, code: 'new', name: 'Новая заявка', color: '#3b82f6', sort_order: 1 },
+      { id: 2, code: 'ready', name: 'Готова к выдаче', color: '#22c55e', sort_order: 9 },
+    ] },
     '/api/crm/roles': { body: {
       roles: [
         { code: 'admin', name: 'Системный администратор', description: '', permissions: ['*'], is_system: true },
@@ -292,7 +313,7 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (20)', navCount === 20);
+  check('боковое меню: ' + navCount + ' пунктов (21)', navCount === 21);
   check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
     [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
@@ -321,14 +342,14 @@ async function testAdmin() {
     await wait(30);
   };
   await clickGroup('CRM');
-  check('группа CRM свёрнута: 14 пунктов', d.querySelectorAll('.nav-item').length === 14,
+  check('группа CRM свёрнута: 14 пунктов (7 скрыто)', d.querySelectorAll('.nav-item').length === 14,
     `got ${d.querySelectorAll('.nav-item').length}`);
   check('состояние группы в localStorage',
     (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта: 20 пунктов', d.querySelectorAll('.nav-item').length === 20,
+  check('группа CRM раскрыта: 21 пункт', d.querySelectorAll('.nav-item').length === 21,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
@@ -405,6 +426,18 @@ async function testAdmin() {
     d.querySelectorAll('.roles-chip').length === 3
     && d.querySelectorAll('.roles-matrix input[type="checkbox"]').length === 5,
     `chips=${d.querySelectorAll('.roles-chip').length} cb=${d.querySelectorAll('.roles-matrix input[type="checkbox"]').length}`);
+
+  // сервисный центр: экран «Ремонт»
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'repair').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  check('ремонт: статистика (4 карточки)', d.querySelectorAll('#tabBody .stat-card').length === 4,
+    `got ${d.querySelectorAll('#tabBody .stat-card').length}`);
+  check('ремонт: список заказов и статус-чип',
+    d.querySelectorAll('#tabBody .table tbody tr').length === 1
+    && /Новая заявка/.test(d.querySelector('#tabBody .table tbody tr td:nth-child(4)')?.textContent || ''));
+  check('ремонт: кнопки «Новый ремонт» и «Статусы»',
+    [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Новый ремонт'))
+    && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Статусы')));
 
   // журнал
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'audit').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -559,7 +592,7 @@ async function testAdmin() {
   mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
   await wait(150);
   const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
-  check('менеджер: CRM + Чат + Монтаж + Финансы + Доступ (10 пунктов)', mNav.length === 10, `got ${mNav.length}`);
+  check('менеджер: CRM + Ремонт + Чат + Монтаж + Финансы + Доступ (11 пунктов)', mNav.length === 11, `got ${mNav.length}`);
   check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
   check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
 }
