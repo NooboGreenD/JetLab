@@ -21,7 +21,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { db, audit, getSetting, setSetting } = require('./db');
 const { requirePerm } = require('./permissions');
-const { sendMail } = require('./mailer');
+const { sendMail, getSmtpPublic } = require('./mailer');
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const router = express.Router();
@@ -194,6 +194,15 @@ router.post('/messages', ah(async (req, res) => {
   if (!vt) return res.status(400).json({ error: 'Нет идентификатора темы' });
   const thread = await db.prepare('SELECT * FROM support_threads WHERE visitor_token = ?').get(vt);
   if (!thread) return res.status(404).json({ error: 'Тема не найдена' });
+  // привязка: клиент вошёл в аккаунт после создания темы — сообщение связывает её,
+  // иначе офлайн-письма с ответами поддержки ему не уйдут никогда
+  if (!thread.site_user_id) {
+    const su = await optionalSiteUser(req);
+    if (su) {
+      await db.prepare('UPDATE support_threads SET site_user_id = ? WHERE id = ?').run(su.id, thread.id);
+      thread.site_user_id = su.id;
+    }
+  }
   if (thread.status !== 'open') return res.status(400).json({ error: 'Тема закрыта — создайте новое обращение' });
   const key = 'vt|' + thread.id;
   if (startLimit.over(key)) return res.status(429).json({ error: 'Слишком много сообщений — попробуйте позже' });
@@ -299,23 +308,29 @@ router.post('/threads/:id/messages', ah(requireAuthPerm('support', 'reply')), ah
     if (su && su.email && !online) {
       // клиент зарегистрирован, не «онлайн» → ответ дублируем письмом с support@
       const url = `${req.protocol}://${req.headers.host}/?thread=${thread.id}`;
-      const sent = await sendMail({
-        from: 'support@ijetlab.ru',
-        to: su.email,
-        subject: 'Ответ техподдержки JetLab — обращение №' + thread.id,
-        html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto">
+      const subject = 'Ответ техподдержки JetLab — обращение №' + thread.id;
+      const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto">
   <h3>Здравствуйте${su.name ? ', ' + escHtml(su.name) : ''}!</h3>
   <p>Оператор техподдержки ответил на ваше обращение №${thread.id}:</p>
   <blockquote style="background:#f5f5f5;padding:10px 14px;border-left:3px solid #2f6bff;margin:12px 0">${escHtml(text)}</blockquote>
   <p style="color:#666;font-size:13px">Ответы в чате: <a href="${url}">${url}</a></p>
-</div>`,
-        text: `Оператор техподдержки ответил:\n\n${text}\n\n${url}`,
-      });
+</div>`;
+      const mailText = `Оператор техподдержки ответил:\n\n${text}\n\n${url}`;
+      let from = 'support@ijetlab.ru';
+      let sent = await sendMail({ from, to: su.email, subject, html, text: mailText });
+      // хостинг может не пускать From, отличный от SMTP-ящика → повтор с адресом по умолчанию
+      if (!sent.ok && sent.reason === 'send_failed'
+        && /auth|535|550|553|sender|mailbox|from/i.test(sent.error || '')) {
+        from = '';
+        sent = await sendMail({ to: su.email, subject, html, text: mailText });
+      }
+      if (!from) {
+        try { from = (await getSmtpPublic()).from || 'no-reply@ijetlab.ru'; } catch { from = 'no-reply@ijetlab.ru'; }
+      }
       await db.prepare(`
         INSERT INTO mail_log (user_id, from_addr, to_addr, subject, body, status, error)
         VALUES (?,?,?,?,?,?,?)`).run(
-        req.user.id, 'support@ijetlab.ru', su.email,
-        'Ответ техподдержки JetLab — обращение №' + thread.id, text,
+        req.user.id, from, su.email, subject, text,
         sent.ok ? 'sent' : 'failed', sent.ok ? '' : (sent.error || sent.reason || ''),
       );
       emailed = sent.ok;

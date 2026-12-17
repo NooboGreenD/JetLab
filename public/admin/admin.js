@@ -1837,7 +1837,10 @@
       const grew = n > state.supportUnread;
       state.supportUnread = n;
       updateSupportBadge();
-      if (grew && n > 0) toast('Поддержка: новые сообщения от посетителей — ' + n);
+      if (grew && n > 0) {
+        toast('Поддержка: новые сообщения от посетителей — ' + n);
+        try { if (chatNotifyOn()) chatBeep(); } catch { /* ignore */ }
+      }
     } catch { /* нет прав/сеть — бейдж просто не обновляется */ }
   }
 
@@ -5614,7 +5617,12 @@
     }
 
     await loadList();
-    supportPoll = setInterval(() => { loadList(true); if (currentId) loadThread(); }, 15000);
+    pollSupportUnread(); // бейдж меню — сразу вместе со списком
+    supportPoll = setInterval(() => {
+      loadList(true);
+      if (currentId) loadThread();
+      pollSupportUnread();
+    }, 15000);
 
     // --- пользователи сайта (администрирование аккаунтов) ---
     const usersCard = document.createElement('div');
@@ -6351,7 +6359,7 @@
     // уведомления в CRM: бейдж «Поддержка» (сразу + каждые 30 с)
     pollSupportUnread();
     if (state.supportTimer) clearInterval(state.supportTimer);
-    state.supportTimer = setInterval(pollSupportUnread, 30000);
+    state.supportTimer = setInterval(pollSupportUnread, 15000);
 
     try {
       const owners = await api('/api/crm/stats');
