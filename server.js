@@ -8,14 +8,19 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR, loadContentDoc, saveContentDoc } = require('./db');
+const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR, loadContentDoc, saveContentDoc, getRole } = require('./db');
 const crmRouter = require('./crm-api');
 const financeRouter = require('./finance-api');
 const installRouter = require('./install-api');
 const repairRouter = require('./repair-api');
 const fieldRouter = require('./field-api');
 const chatRouter = require('./chat-api');
-const { requirePerm } = require('./permissions');
+const { requirePerm, parsePerms } = require('./permissions');
+const {
+  getSmtpPublic, saveSmtpConfig, sendMail,
+  resetUrl, makeResetToken, createResetRecord, findResetRecord, markResetUsed,
+  RESET_SUBJECT, resetEmailHtml,
+} = require('./mailer');
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -92,7 +97,10 @@ async function createSession(userId) {
 }
 
 function publicUser(u) {
-  return { id: u.id, username: u.username, role: u.role, full_name: u.full_name };
+  return {
+    id: u.id, username: u.username, role: u.role, full_name: u.full_name,
+    email: u.email || '', avatar: u.avatar || '',
+  };
 }
 
 async function requireAuth(req, res, next) {
@@ -145,7 +153,12 @@ app.post('/api/auth/logout', ah(requireAuth), ah(async (req, res) => {
 }));
 
 app.get('/api/auth/me', ah(requireAuth), ah(async (req, res) => {
-  res.json(publicUser(req.user));
+  const role = await getRole(req.user.role);
+  res.json({
+    ...publicUser(req.user),
+    role_name: role ? role.name : req.user.role,
+    permissions: role ? parsePerms(role) : [],
+  });
 }));
 
 app.get('/api/admin/check', ah(requireAuth), ah(async (req, res) => {
@@ -195,6 +208,152 @@ app.put('/api/admin/password', ah(requireAuth), ah(async (req, res) => {
   await db.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, req.user.id);
   await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.user.id);
   await audit(req.user.id, 'password.change', 'user', req.user.id, req.user.username);
+  res.json({ ok: true });
+}));
+
+/* ---------- профиль, аватар, восстановление пароля ---------- */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// Восстановление: 5 писем за 15 мин на «IP+почту»; попытки сброса — 10 за 15 мин на IP.
+const forgotLimit = makeWindowCounter(15 * 60 * 1000, 5);
+const resetLimit = makeWindowCounter(15 * 60 * 1000, 10);
+const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
+const AVATAR_MAX = 2 * 1024 * 1024; // 2 МБ
+const AVATAR_NAME_RE = /^u\d+-\d+\.(png|jpg|jpeg|webp|gif)$/i;
+
+// Аватар публичный: <img> в чате не шлёт заголовки авторизации.
+app.get('/api/users/:id/avatar', ah(async (req, res) => {
+  const user = await db.prepare('SELECT avatar FROM users WHERE id = ?').get(req.params.id);
+  const name = user && user.avatar;
+  if (!name || !AVATAR_NAME_RE.test(name)) return res.status(404).json({ error: 'Аватар не найден' });
+  const file = path.join(AVATARS_DIR, name);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'Аватар не найден' });
+  const type = name.endsWith('.png') ? 'image/png'
+    : name.endsWith('.webp') ? 'image/webp'
+    : name.endsWith('.gif') ? 'image/gif' : 'image/jpeg';
+  res.setHeader('Content-Type', type);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  fs.createReadStream(file).on('error', () => res.status(404).end()).pipe(res);
+}));
+
+// Собственный профиль: ФИО и почта (для восстановления пароля).
+app.put('/api/profile', ah(requireAuth), ah(async (req, res) => {
+  const b = req.body || {};
+  const fullName = b.full_name !== undefined ? String(b.full_name).trim().slice(0, 200) : req.user.full_name;
+  const email = b.email !== undefined ? String(b.email).trim().toLowerCase() : (req.user.email || '');
+  if (email && !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Некорректный адрес почты' });
+  if (email) {
+    const dup = await db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(email, req.user.id);
+    if (dup) return res.status(400).json({ error: 'Эта почта уже привязана к другой учётной записи' });
+  }
+  await db.prepare('UPDATE users SET full_name = ?, email = ? WHERE id = ?').run(fullName, email, req.user.id);
+  await audit(req.user.id, 'profile.update', 'user', req.user.id, `email=${email || '—'}`);
+  const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  res.json(publicUser(row));
+}));
+
+// Загрузка аватара: base64-dataURL, ≤2 МБ; файл в data/avatars/u<id>-<ts>.<ext>.
+app.post('/api/profile/avatar', ah(requireAuth), ah(async (req, res) => {
+  const b = req.body || {};
+  const m = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image || ''));
+  if (!m) return res.status(400).json({ error: 'Ожидается изображение (PNG, JPEG, WebP, GIF) в base64' });
+  const ext = m[1] === 'jpeg' ? 'jpg' : m[1] === 'jpg' ? 'jpg' : m[1];
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length) return res.status(400).json({ error: 'Пустое изображение' });
+  if (buf.length > AVATAR_MAX) return res.status(400).json({ error: 'Файл больше 2 МБ' });
+  await fs.promises.mkdir(AVATARS_DIR, { recursive: true });
+  const name = `u${req.user.id}-${Date.now()}.${ext}`;
+  await fs.promises.writeFile(path.join(AVATARS_DIR, name), buf);
+  const prev = req.user.avatar;
+  await db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(name, req.user.id);
+  if (prev) fs.promises.unlink(path.join(AVATARS_DIR, prev)).catch(() => {});
+  await audit(req.user.id, 'profile.avatar', 'user', req.user.id, name);
+  res.json({ ok: true, avatar: name });
+}));
+
+app.delete('/api/profile/avatar', ah(requireAuth), ah(async (req, res) => {
+  const prev = req.user.avatar;
+  await db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run('', req.user.id);
+  if (prev) fs.promises.unlink(path.join(AVATARS_DIR, prev)).catch(() => {});
+  await audit(req.user.id, 'profile.avatar_clear', 'user', req.user.id, '');
+  res.json({ ok: true });
+}));
+
+// «Забыли пароль?»: письмо со ссылкой. Без SMTP — честная подсказка про администратора.
+// Ответ одинаков, есть ли почта в базе (не раскрываем список учёток).
+app.post('/api/auth/forgot', ah(async (req, res) => {
+  const email = String((req.body || {}).email || '').trim().toLowerCase();
+  const key = `${req.ip}|${email}`;
+  if (forgotLimit.over(key)) return res.status(429).json({ error: 'Слишком много запросов — попробуйте через 15 минут' });
+  forgotLimit.hit(key);
+  if (!email || !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Укажите почту' });
+  const smtp = await getSmtpPublic();
+  if (!smtp.configured) {
+    return res.status(400).json({ error: 'Восстановление пароля по почте не настроено — обратитесь к администратору' });
+  }
+  const user = await db.prepare('SELECT * FROM users WHERE LOWER(email) = ? AND active = 1').get(email);
+  if (user) {
+    const { token, hash } = makeResetToken();
+    await createResetRecord(user.id, hash);
+    const url = resetUrl(req, token);
+    const sent = await sendMail({
+      to: email, subject: RESET_SUBJECT, html: resetEmailHtml(url),
+      text: `Установите новый пароль: ${url}`,
+    });
+    if (!sent.ok) return res.status(500).json({ error: 'Не удалось отправить письмо — попробуйте позже' });
+    await audit(user.id, 'password.reset_requested', 'user', user.id, user.username);
+  }
+  res.json({ ok: true, message: 'Если почта привязана к учётной записи — письмо отправлено' });
+}));
+
+// Применение ссылки сброса: новый пароль, все сессии закрываются, токен одноразовый.
+app.post('/api/auth/reset', ah(async (req, res) => {
+  const b = req.body || {};
+  if (resetLimit.over(req.ip)) return res.status(429).json({ error: 'Слишком много попыток — попробуйте через 15 минут' });
+  resetLimit.hit(req.ip);
+  const pwd = String(b.password || '');
+  if (pwd.length < 6) return res.status(400).json({ error: 'Пароль — минимум 6 символов' });
+  const rec = await findResetRecord(b.token);
+  if (!rec) return res.status(400).json({ error: 'Ссылка недействительна или устарела' });
+  const { salt, hash } = makePassword(pwd);
+  await db.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, rec.user_id);
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(rec.user_id);
+  await markResetUsed(rec.token_hash);
+  const user = await db.prepare('SELECT username FROM users WHERE id = ?').get(rec.user_id);
+  await audit(rec.user_id, 'password.reset_self', 'user', rec.user_id, user ? user.username : '');
+  res.json({ ok: true, message: 'Пароль обновлён — войдите' });
+}));
+
+/* ---------- SMTP для писем (админ, раздел «Сотрудники») ---------- */
+app.get('/api/admin/settings/smtp', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  res.json(await getSmtpPublic());
+}));
+
+app.put('/api/admin/settings/smtp', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const b = req.body || {};
+  const host = String(b.host || '').trim();
+  if (host.length > 200) return res.status(400).json({ error: 'Слишком длинный хост' });
+  const port = Number(b.port) || 587;
+  if (port < 1 || port > 65535) return res.status(400).json({ error: 'Некорректный порт' });
+  const from = String(b.from || '').trim();
+  if (from && !EMAIL_RE.test(from)) return res.status(400).json({ error: '«От кого» — адрес вида name@domain.tld' });
+  await saveSmtpConfig({ ...b, host, port, from });
+  await audit(req.user.id, 'smtp.update', 'settings', 'smtp', `host=${host || '—'} from=${from || '—'}`);
+  res.json(await getSmtpPublic());
+}));
+
+app.post('/api/admin/settings/smtp/test', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const to = String((req.body || {}).to || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(to)) return res.status(400).json({ error: 'Укажите почту для тестового письма' });
+  const sent = await sendMail({
+    to, subject: 'JetLab — тестовое письмо',
+    html: '<p>Тестовое письмо. SMTP настроен правильно ✓</p>',
+    text: 'Тестовое письмо. SMTP настроен правильно.',
+  });
+  if (!sent.ok) {
+    return res.status(sent.reason === 'not_configured' ? 400 : 502)
+      .json({ error: sent.reason === 'not_configured' ? 'SMTP не настроен' : 'Ошибка отправки: ' + (sent.error || '') });
+  }
+  await audit(req.user.id, 'smtp.test', 'settings', 'smtp', to);
   res.json({ ok: true });
 }));
 

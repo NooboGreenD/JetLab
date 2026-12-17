@@ -1819,8 +1819,104 @@
   /* ======================================================================
      СИСТЕМА: СОТРУДНИКИ, ЖУРНАЛ, ДОСТУП
      ====================================================================== */
+  /** Карточка SMTP-настроек: письма для восстановления пароля. */
+  function buildSmtpCard() {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = '<div class="card__title">Восстановление пароля по почте (SMTP)</div>'
+      + '<p class="empty-note">Загрузка…</p>';
+    return card;
+  }
+
+  async function renderSmtpCard(card) {
+    let st;
+    try { st = await api('/api/admin/settings/smtp'); }
+    catch (e) {
+      card.innerHTML = '<div class="card__title">Восстановление пароля по почте (SMTP)</div>'
+        + `<p class="empty-note">${e.message === 'unauthorized' ? 'Требуется вход.' : 'Ошибка загрузки настроек.'}</p>`;
+      return;
+    }
+    card.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'card__title';
+    title.textContent = 'Восстановление пароля по почте (SMTP)';
+    card.appendChild(title);
+    const status = document.createElement('p');
+    status.className = 'empty-note';
+    status.textContent = st.configured
+      ? `✓ Настроено: ${st.host}:${st.port} → ${st.from}`
+      : '✗ SMTP не настроен: «Забыли пароль?» отправит сотрудника к администратору, а письмо-сброс заменится копированием ссылки.';
+    card.appendChild(status);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid-3';
+    const mk = (label, type, value) => {
+      const wrap = document.createElement('label');
+      wrap.className = 'field';
+      wrap.innerHTML = `<span>${esc(label)}</span>`;
+      const inp = document.createElement('input');
+      if (type) inp.type = type;
+      inp.value = value == null ? '' : String(value);
+      wrap.appendChild(inp);
+      grid.appendChild(wrap);
+      return inp;
+    };
+    const hHost = mk('SMTP-хост', 'text', st.host);
+    const hPort = mk('Порт', 'number', st.port);
+    const hFrom = mk('От кого (адрес)', 'text', st.from);
+    const hUser = mk('Логин SMTP', 'text', st.user);
+    const hPass = mk('Пароль SMTP', 'password', '');
+    hPass.placeholder = st.pass_set ? '•••••• (сохранён)' : '';
+    const hSec = document.createElement('label');
+    hSec.className = 'field field--check';
+    hSec.innerHTML = '<span>Защищённое соединение (TLS)</span>';
+    const hSecInp = document.createElement('input');
+    hSecInp.type = 'checkbox';
+    hSecInp.checked = !!st.secure;
+    hSec.appendChild(hSecInp);
+    grid.appendChild(hSec);
+    card.appendChild(grid);
+
+    const row = document.createElement('div');
+    row.className = 'btn-row';
+    const save = document.createElement('button');
+    save.className = 'btn btn--primary';
+    save.textContent = 'Сохранить';
+    save.addEventListener('click', () => withBusy(save, 'Сохранение…', async () => {
+      try {
+        await api('/api/admin/settings/smtp', { method: 'PUT', body: {
+          host: hHost.value.trim(), port: Number(hPort.value) || 587,
+          secure: hSecInp.checked, user: hUser.value.trim(),
+          pass: hPass.value, from: hFrom.value.trim(),
+        }});
+        toast('Настройки почты сохранены');
+        renderSmtpCard(card);
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    }));
+    row.appendChild(save);
+
+    const toInp = document.createElement('input');
+    toInp.type = 'email';
+    toInp.placeholder = 'Тест: кому отправить';
+    const test = document.createElement('button');
+    test.className = 'btn btn--ghost';
+    test.textContent = 'Тестовое письмо';
+    test.addEventListener('click', () => withBusy(test, 'Отправка…', async () => {
+      try {
+        await api('/api/admin/settings/smtp/test', { method: 'POST', body: { to: toInp.value.trim() } });
+        toast('Тестовое письмо отправлено');
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    }));
+    row.append(toInp, test);
+    card.appendChild(row);
+  }
+
   async function renderUsersTab(body) {
     body.innerHTML = '';
+    // SMTP-настройки (восстановление пароля по почте)
+    const smtpCard = buildSmtpCard();
+    body.appendChild(smtpCard);
+    renderSmtpCard(smtpCard).catch(() => {});
     // форма создания
     const addCard = document.createElement('div');
     addCard.className = 'card';
@@ -1839,6 +1935,8 @@
     };
     const uLogin = mk('Логин *');
     const uName = mk('Имя / ФИО');
+    const uEmail = mk('Почта');
+    uEmail.type = 'email';
     const uPw = mk('Пароль *', 'password');
     const uRole = document.createElement('select');
     uRole.innerHTML = '<option value="manager">Менеджер (CRM)</option><option value="admin">Администратор (всё)</option>';
@@ -1854,7 +1952,8 @@
     addBtn.addEventListener('click', async () => {
       try {
         await api('/api/crm/users', { method: 'POST', body: {
-          username: uLogin.value, full_name: uName.value, password: uPw.value, role: uRole.value,
+          username: uLogin.value, full_name: uName.value, email: uEmail.value,
+          password: uPw.value, role: uRole.value,
         }});
         toast('Сотрудник создан');
         renderTab('users');
@@ -1873,13 +1972,15 @@
       tableWrap.innerHTML = '<div class="card__title">Сотрудники</div>';
       const table = document.createElement('table');
       table.className = 'table';
-      table.innerHTML = '<thead><tr><th>Логин</th><th>Имя</th><th>Роль</th><th>Статус</th><th>Клиентов</th><th>Сделок</th><th>Действия</th></tr></thead>';
+      table.innerHTML = '<thead><tr><th>Логин</th><th>Имя</th><th>Почта</th><th>Роль</th><th>Статус</th><th>Клиентов</th><th>Сделок</th><th>Действия</th></tr></thead>';
       const tbody = document.createElement('tbody');
       users.forEach((u) => {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td class="table__mono"></td><td class="table__main"></td><td></td><td></td><td></td><td></td><td></td>';
+        tr.innerHTML = '<td class="table__mono"></td><td class="table__main"></td><td class="table__email"></td><td></td><td></td><td></td><td></td><td></td>';
         tr.querySelector('.table__mono').textContent = u.username;
         tr.querySelector('.table__main').textContent = u.full_name || '—';
+        tr.querySelector('.table__email').textContent = u.email || '—';
+        tr.querySelector('.table__email').title = u.email || 'Почта не привязана';
 
         const roleSel = document.createElement('select');
         roleSel.innerHTML = '<option value="admin">admin</option><option value="manager">manager</option>';
@@ -1941,7 +2042,7 @@
           catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
         });
         tools.appendChild(del);
-        tr.children[6].appendChild(tools);
+        tr.children[7].appendChild(tools);
         tbody.appendChild(tr);
       });
       table.appendChild(tbody);
@@ -1963,14 +2064,54 @@
       const btn = document.createElement('button');
       btn.className = 'btn btn--primary';
       btn.textContent = 'Сменить пароль';
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => withBusy(btn, 'Смена…', async () => {
         try {
           await api('/api/crm/users/' + user.id, { method: 'PATCH', body: { password: inp.value } });
           toast('Пароль изменён');
           close();
         } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
-      });
+      }));
       body.appendChild(btn);
+
+      // письмо со ссылкой восстановления: SMTP или ручной фолбэк (копирование ссылки)
+      const mailSec = document.createElement('div');
+      mailSec.className = 'reset-mail';
+      const mailTitle = document.createElement('div');
+      mailTitle.className = 'card__title';
+      mailTitle.textContent = 'Восстановление по почте';
+      const mailInfo = document.createElement('p');
+      mailInfo.className = 'empty-note';
+      mailInfo.textContent = user.email
+        ? `Привязана почта: ${user.email}`
+        : 'Почта не привязана — письмо отправить нельзя (укажите её в профиле сотрудника).';
+      const mailBtn = document.createElement('button');
+      mailBtn.className = 'btn btn--ghost';
+      mailBtn.textContent = 'Отправить письмо со ссылкой';
+      mailBtn.disabled = !user.email;
+      const linkWrap = document.createElement('label');
+      linkWrap.className = 'field';
+      linkWrap.hidden = true;
+      linkWrap.innerHTML = '<span>Ссылка сброса (действует 24 часа)</span>';
+      const linkInp = document.createElement('input');
+      linkInp.readOnly = true;
+      linkWrap.appendChild(linkInp);
+      mailBtn.addEventListener('click', () => withBusy(mailBtn, 'Отправка…', async () => {
+        try {
+          const r = await api('/api/crm/users/' + user.id + '/send-reset', { method: 'POST' });
+          if (r.sent) {
+            toast('Письмо отправлено на ' + user.email);
+            linkWrap.hidden = true;
+            return;
+          }
+          linkWrap.hidden = false;
+          linkInp.value = r.reset_url || '';
+          mailInfo.textContent = 'Письмо не отправляется (SMTP не настроен) — скопируйте ссылку и передайте сотруднику.';
+          linkInp.focus();
+          linkInp.select();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      }));
+      mailSec.append(mailTitle, mailInfo, mailBtn, linkWrap);
+      body.appendChild(mailSec);
       setTimeout(() => inp.focus(), 50);
     });
   }
@@ -4912,8 +5053,15 @@
 
     const av = document.createElement('div');
     av.className = 'msg__avatar';
-    av.textContent = initials(m.user_name);
-    av.style.color = AVATAR_COLORS[nameHash(m.user_name) % AVATAR_COLORS.length];
+    if (m.avatar) {
+      const avImg = document.createElement('img');
+      avImg.src = '/api/users/' + m.user_id + '/avatar?v=' + encodeURIComponent(m.avatar);
+      avImg.alt = '';
+      av.appendChild(avImg);
+    } else {
+      av.textContent = initials(m.user_name);
+      av.style.color = AVATAR_COLORS[nameHash(m.user_name) % AVATAR_COLORS.length];
+    }
     av.title = m.user_name;
 
     const wrapEl = document.createElement('div');
@@ -5474,9 +5622,85 @@
   }
 
   /* ---------- вход / выход ---------- */
+  /** Переключение карточек экрана входа: логин / забыли пароль / новый пароль. */
+  function setLoginView(name) {
+    const views = { login: '#loginForm', forgot: '#forgotView', reset: '#resetView' };
+    Object.keys(views).forEach((k) => {
+      const el = $(views[k]);
+      if (el) el.hidden = k !== name;
+    });
+  }
+
+  function closeProfileMenu() {
+    const menu = $('#profileMenu');
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    const btn = $('#profileMenuBtn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  /** Аватар и имя в чипе топбара (после входа и после правок профиля). */
+  function renderTopbarUser() {
+    const u = state.user;
+    if (!u) return;
+    const nameEl = $('#userName');
+    const roleEl = $('#userRole');
+    const avEl = $('#userAvatar');
+    if (nameEl) nameEl.textContent = u.full_name || u.username;
+    if (roleEl) roleEl.textContent = u.role_name || (u.role === 'admin' ? 'администратор' : u.role);
+    if (avEl) {
+      avEl.innerHTML = '';
+      if (u.avatar) {
+        const img = document.createElement('img');
+        img.src = '/api/users/' + u.id + '/avatar?v=' + encodeURIComponent(u.avatar);
+        img.alt = '';
+        avEl.appendChild(img);
+      } else {
+        avEl.textContent = initials(u.full_name || u.username);
+      }
+    }
+    // ссылки меню — строго по правам: «Админ-панель» (dashboard.view), «CRM» (crm.view)
+    const hasPerm = (perm) => {
+      const perms = u.permissions;
+      if (!Array.isArray(perms)) return u.role === 'admin';
+      return perms.includes('*') || perms.includes(perm);
+    };
+    const mAdmin = $('#menuAdmin');
+    const mCrm = $('#menuCrm');
+    if (mAdmin) mAdmin.hidden = !hasPerm('dashboard.view');
+    if (mCrm) mCrm.hidden = !hasPerm('crm.view');
+  }
+
+  /** Привязка выпадающего меню профиля в топбаре. */
+  function bindProfileMenu() {
+    const btn = $('#profileMenuBtn');
+    const menu = $('#profileMenu');
+    if (!btn || !menu) return;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (menu.hidden) {
+        menu.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+      } else closeProfileMenu();
+    });
+    document.addEventListener('click', (e) => {
+      if (menu.hidden) return;
+      if (menu.contains(e.target) || btn.contains(e.target)) return;
+      closeProfileMenu();
+    });
+    $('#menuProfile').addEventListener('click', () => { closeProfileMenu(); openProfileModal(); });
+    $('#menuLogout').addEventListener('click', async () => {
+      closeProfileMenu();
+      try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+      showLogin();
+    });
+  }
+
   function showLogin(msg) {
     $('#app').hidden = true;
     $('#loginScreen').style.display = 'flex';
+    setLoginView('login');
+    closeProfileMenu();
     $('#savebar').hidden = true;
     $('#loginError').textContent = msg || '';
     token = '';
@@ -5494,8 +5718,7 @@
       state.user = await api('/api/auth/me');
     } catch { return; }
 
-    $('#userName').textContent = state.user.full_name || state.user.username;
-    $('#userRole').textContent = state.user.role === 'admin' ? 'администратор' : 'менеджер';
+    renderTopbarUser();
     buildSidebar();
 
     try {
@@ -5513,10 +5736,188 @@
 
     activeTab = 'dashboard';
     renderTab('dashboard');
+    // быстрый переход по ссылке /admin/?tab=crm (меню профиля, закладки)
+    try {
+      const want = new URLSearchParams(location.search).get('tab');
+      if (want && /^[a-z][a-z0-9_-]*$/.test(want) && document.querySelector('.nav-item[data-tab="' + want + '"]')) {
+        renderTab(want);
+        history.replaceState(null, '', location.pathname);
+      }
+    } catch { /* ignore */ }
     api('/api/admin/requests').then((r) => { state.requestsCache = r; updateBadge(); }).catch(() => {});
     api('/api/chat/unread').then((r) => { state.chatUnread = r.count || 0; updateChatBadge(); }).catch(() => {});
     api('/api/chat/members').then((r) => { state.chatMembers = Array.isArray(r) ? r : []; }).catch(() => {});
     startChatNotifyPoll();
+  }
+
+  /** Уменьшение картинки для аватара: canvas → JPEG ≤256px (без canvas — исходник). */
+  function resizeImage(file, max) {
+    return new Promise((resolve, reject) => {
+      if (!file.type || !/^image\//.test(file.type)) return reject(new Error('Нужен файл изображения'));
+      if (file.size > 4 * 1024 * 1024) return reject(new Error('Файл больше 4 МБ'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Не удалось открыть изображение'));
+        img.onload = () => {
+          try {
+            const scale = Math.min(1, max / Math.max(img.width || max, img.height || max));
+            const w = Math.max(1, Math.round((img.width || max) * scale));
+            const h = Math.max(1, Math.round((img.height || max) * scale));
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const ctx = c.getContext('2d');
+            if (!ctx) return resolve(reader.result);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(c.toDataURL('image/jpeg', 0.85));
+          } catch { resolve(reader.result); }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /** Профиль текущего пользователя: аватар, ФИО, почта, смена пароля. */
+  function openProfileModal() {
+    const u = state.user;
+    if (!u) return;
+    openModal('Профиль', (body, close) => {
+      // аватар
+      const avBox = document.createElement('div');
+      avBox.className = 'profile-av';
+      const avImg = document.createElement('div');
+      avImg.className = 'profile-av__img';
+      const renderAv = () => {
+        avImg.innerHTML = '';
+        if (state.user.avatar) {
+          const img = document.createElement('img');
+          img.src = '/api/users/' + state.user.id + '/avatar?v=' + encodeURIComponent(state.user.avatar);
+          img.alt = '';
+          avImg.appendChild(img);
+        } else {
+          avImg.textContent = initials(state.user.full_name || state.user.username);
+        }
+      };
+      renderAv();
+      const avBtns = document.createElement('div');
+      avBtns.className = 'profile-av__btns';
+      const file = document.createElement('input');
+      file.type = 'file';
+      file.accept = 'image/png,image/jpeg,image/webp';
+      file.hidden = true;
+      const up = document.createElement('button');
+      up.className = 'btn btn--ghost btn--sm';
+      up.textContent = 'Загрузить фото';
+      up.addEventListener('click', () => file.click());
+      file.addEventListener('change', async () => {
+        const f = file.files && file.files[0];
+        if (!f) return;
+        try {
+          const dataUrl = await resizeImage(f, 256);
+          const r = await api('/api/profile/avatar', { method: 'POST', body: { image: dataUrl } });
+          state.user.avatar = r.avatar;
+          renderAv();
+          renderTopbarUser();
+          toast('Аватар обновлён');
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        file.value = '';
+      });
+      avBtns.appendChild(up);
+      if (u.avatar) {
+        const delAv = document.createElement('button');
+        delAv.className = 'btn btn--ghost btn--sm';
+        delAv.textContent = 'Удалить аватар';
+        delAv.addEventListener('click', async () => {
+          try {
+            await api('/api/profile/avatar', { method: 'DELETE' });
+            state.user.avatar = '';
+            renderAv();
+            renderTopbarUser();
+            toast('Аватар удалён');
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        avBtns.appendChild(delAv);
+      }
+      avBox.append(avImg, avBtns, file);
+      body.appendChild(avBox);
+
+      // ФИО + почта (почта нужна для восстановления пароля)
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+      const mk = (label, type, value) => {
+        const wrap = document.createElement('label');
+        wrap.className = 'field';
+        wrap.innerHTML = `<span>${esc(label)}</span>`;
+        const inp = document.createElement('input');
+        if (type) inp.type = type;
+        inp.value = value || '';
+        wrap.appendChild(inp);
+        grid.appendChild(wrap);
+        return inp;
+      };
+      const fName = mk('Имя / ФИО', 'text', u.full_name);
+      const fEmail = mk('Почта (для восстановления пароля)', 'email', u.email);
+      const fLogin = mk('Логин', 'text', u.username);
+      fLogin.readOnly = true;
+      const fRole = mk('Роль', 'text', u.role_name || u.role);
+      fRole.readOnly = true;
+      body.appendChild(grid);
+
+      const save = document.createElement('button');
+      save.className = 'btn btn--primary';
+      save.textContent = 'Сохранить';
+      save.addEventListener('click', () => withBusy(save, 'Сохранение…', async () => {
+        try {
+          const updated = await api('/api/profile', { method: 'PUT', body: { full_name: fName.value, email: fEmail.value } });
+          Object.assign(state.user, updated);
+          renderTopbarUser();
+          toast('Профиль сохранён');
+          close();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      }));
+      body.appendChild(save);
+
+      // смена пароля — доступна всем ролям прямо из профиля
+      const pwSec = document.createElement('div');
+      pwSec.className = 'profile-pw';
+      const pwTitle = document.createElement('div');
+      pwTitle.className = 'card__title';
+      pwTitle.textContent = 'Смена пароля';
+      pwSec.appendChild(pwTitle);
+      const pwGrid = document.createElement('div');
+      pwGrid.className = 'grid-3';
+      const mkPw = (label) => {
+        const wrap = document.createElement('label');
+        wrap.className = 'field';
+        wrap.innerHTML = `<span>${esc(label)}</span>`;
+        const inp = document.createElement('input');
+        inp.type = 'password';
+        wrap.appendChild(inp);
+        pwGrid.appendChild(wrap);
+        return inp;
+      };
+      const pCur = mkPw('Текущий пароль');
+      const pNew = mkPw('Новый пароль');
+      const pRep = mkPw('Повторите новый');
+      pwSec.appendChild(pwGrid);
+      const pwBtn = document.createElement('button');
+      pwBtn.className = 'btn btn--ghost';
+      pwBtn.textContent = 'Сменить пароль';
+      pwBtn.addEventListener('click', () => withBusy(pwBtn, 'Смена…', async () => {
+        if (pNew.value !== pRep.value) return toast('Пароли не совпадают', true);
+        try {
+          await api('/api/admin/password', { method: 'PUT', body: { currentPassword: pCur.value, newPassword: pNew.value } });
+          toast('Пароль изменён — войдите заново');
+          setTimeout(() => showLogin('Пароль успешно изменён'), 900);
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      }));
+      pwSec.appendChild(pwBtn);
+      body.appendChild(pwSec);
+    });
   }
 
   function initLogin() {
@@ -5544,6 +5945,75 @@
       try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
       showLogin();
     });
+
+    bindProfileMenu();
+
+    /* ----- восстановление пароля по почте ----- */
+    const forgotLink = $('#forgotLink');
+    if (forgotLink) {
+      forgotLink.addEventListener('click', () => {
+        const m = $('#forgotMsg');
+        m.textContent = '';
+        m.classList.remove('is-ok');
+        setLoginView('forgot');
+        $('#forgotEmail').focus();
+      });
+      $('#forgotBack').addEventListener('click', () => setLoginView('login'));
+      $('#forgotSend').addEventListener('click', async () => {
+        const msg = $('#forgotMsg');
+        const btn = $('#forgotSend');
+        msg.textContent = '';
+        msg.classList.remove('is-ok');
+        btn.disabled = true;
+        try {
+          const r = await fetch('/api/auth/forgot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: $('#forgotEmail').value.trim() }),
+          });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'Ошибка');
+          msg.textContent = d.message || 'Письмо отправлено';
+          msg.classList.add('is-ok');
+        } catch (e) { msg.textContent = e.message; }
+        finally { btn.disabled = false; }
+      });
+
+      // ссылка из письма: /admin/?reset=<токен>
+      let resetToken = '';
+      try {
+        const rt = new URLSearchParams(location.search).get('reset');
+        if (rt) {
+          resetToken = rt;
+          setLoginView('reset');
+          history.replaceState(null, '', location.pathname);
+        }
+      } catch { /* ignore */ }
+      $('#resetSave').addEventListener('click', async () => {
+        const msg = $('#resetMsg');
+        const btn = $('#resetSave');
+        msg.textContent = '';
+        const p1 = $('#resetPw1').value;
+        const p2 = $('#resetPw2').value;
+        if (p1.length < 6) { msg.textContent = 'Пароль — минимум 6 символов'; return; }
+        if (p1 !== p2) { msg.textContent = 'Пароли не совпадают'; return; }
+        btn.disabled = true;
+        try {
+          const r = await fetch('/api/auth/reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: resetToken, password: p1 }),
+          });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'Ошибка');
+          $('#resetPw1').value = '';
+          $('#resetPw2').value = '';
+          setLoginView('login');
+          $('#loginError').textContent = 'Пароль обновлён — войдите';
+        } catch (e) { msg.textContent = e.message; }
+        finally { btn.disabled = false; }
+      });
+    }
   }
 
   /* ---------- тема оформления: тёмная (по умолчанию) / светлая как на сайте ---------- */
@@ -5591,6 +6061,7 @@
         if (!$('#savebar').hidden) saveContent();
       }
       if (e.key === 'Escape') {
+        if ($('#profileMenu') && !$('#profileMenu').hidden) { closeProfileMenu(); return; }
         const t = e.target;
         const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'
           || t.tagName === 'SELECT' || t.isContentEditable);

@@ -46,7 +46,7 @@ async function messagesWithMeta(rows) {
   const users = new Map();
   if (userIds.length) {
     const ph = userIds.map(() => '?').join(',');
-    for (const u of await db.prepare(`SELECT id, username, full_name, role FROM users WHERE id IN (${ph})`).all(...userIds)) {
+    for (const u of await db.prepare(`SELECT id, username, full_name, role, avatar FROM users WHERE id IN (${ph})`).all(...userIds)) {
       users.set(u.id, u);
     }
   }
@@ -65,6 +65,7 @@ async function messagesWithMeta(rows) {
       user_id: r.user_id,
       user_name: u ? displayName(u) : 'Удалённый сотрудник',
       is_admin: u ? u.role === 'admin' : false,
+      avatar: (u && u.avatar) || '',
       text: r.text,
       edited: !!r.edited_at,
       edited_at: r.edited_at || null,
