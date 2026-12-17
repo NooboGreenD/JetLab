@@ -97,14 +97,37 @@ if [ ! -d node_modules/better-sqlite3 ]; then
 fi
 node -e "require('better-sqlite3')(':memory:'); console.log('==> better-sqlite3 работает ✓')"
 
-cat <<'EOF'
+# ---------- 8. Учётные записи: обновление их НЕ переписывает ----------
+USERS_LINE=""
+if [ -f data/jetlab.db ]; then
+  USERS_LINE=$(node -e '
+    try {
+      const db = require("better-sqlite3")("data/jetlab.db", { readonly: true });
+      const rows = db.prepare("SELECT username FROM users ORDER BY id").all();
+      db.close();
+      console.log("Учётные записи НЕ изменялись: " + rows.length + " (" + rows.map(function (r) { return r.username; }).join(", ") + ")");
+    } catch (e) { console.log("Учётные записи: прочитать не удалось — " + e.message); }
+  ' 2>/dev/null || echo "Учётные записи: прочитать не удалось")
+elif [ -f data/db.config.json ]; then
+  USERS_LINE="БД MySQL — учётные записи в БД хостинга, этот скрипт их не трогает."
+fi
 
-============================================================
-Готово!
-  1. Откройте сайт в браузере (Ctrl+F5): / и /admin.
-  2. Админка: логин admin, пароль jetlab2026 → смените пароль.
-  3. После ЛЮБЫХ обновлений файлов выполняйте из корня проекта:
-       bash scripts/beget-setup.sh
-     (синхронизация статики + .htaccess + restart) — этого достаточно.
-============================================================
-EOF
+echo ""
+echo "============================================================"
+echo "Готово!"
+echo "  1. Откройте сайт в браузере (Ctrl+F5): / и /admin."
+if [ -n "$USERS_LINE" ]; then
+  echo "  2. $USERS_LINE"
+  echo "     Пароли этим скриптом НЕ изменяются."
+else
+  echo "  2. !! data/jetlab.db не найдена: при первом входе будут"
+  echo "     стандартные учётки admin/jetlab2026 и manager/manager2026."
+  echo "     Если БД должна быть — восстановите data/ из бэкапа"
+  echo "     (см. scripts/update-beget.sh: бэкап делается автоматически)."
+fi
+echo "  3. Обновление кода — одной командой из корня проекта:"
+echo "       bash scripts/update-beget.sh"
+echo "     (бэкап data/ + код + статика + проверка, что БД не тронута)."
+echo "     Синхронизация статики БЕЗ обновления кода:"
+echo "       bash scripts/beget-setup.sh"
+echo "============================================================"
