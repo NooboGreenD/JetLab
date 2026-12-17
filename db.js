@@ -1015,11 +1015,49 @@ async function migrateField() {
   invalidateRoles();
 }
 
+/* ---------- итерация «Профили и авторизация» (v5) ---------- */
+// Почта и аватар в профиле + токены сброса пароля + хранилище настроек (SMTP).
+const SQLITE_PROFILE_DDL = `
+ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT ''
+);`;
+
+const MYSQL_PROFILE_DDL = `
+ALTER TABLE users ADD COLUMN email VARCHAR(255) NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN avatar VARCHAR(255) NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash VARCHAR(64) PRIMARY KEY,
+  user_id INT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  used_at BIGINT NULL,
+  CONSTRAINT fk_resets_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS settings (
+  \`key\` VARCHAR(64) PRIMARY KEY,
+  \`value\` TEXT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+
+async function migrateProfiles() {
+  await backend.exec(driver === 'mysql' ? MYSQL_PROFILE_DDL : SQLITE_PROFILE_DDL);
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
   { v: 3, name: 'repair_service_center', up: migrateRepair },
   { v: 4, name: 'field_visits', up: migrateField },
+  { v: 5, name: 'profiles_password_resets', up: migrateProfiles },
 ];
 
 async function runMigrations() {
@@ -1291,6 +1329,19 @@ function normalizePhone(p) {
   return d;
 }
 
+/* ================= настроек (key-value, например SMTP) ================= */
+async function getSetting(key) {
+  const row = await db.prepare('SELECT value FROM settings WHERE `key` = ?').get(key);
+  return row ? row.value : '';
+}
+
+async function setSetting(key, value) {
+  const v = String(value ?? '');
+  const row = await db.prepare('SELECT `key` FROM settings WHERE `key` = ?').get(key);
+  if (row) await db.prepare('UPDATE settings SET value = ? WHERE `key` = ?').run(v, key);
+  else await db.prepare('INSERT INTO settings (`key`, value) VALUES (?,?)').run(key, v);
+}
+
 async function audit(userId, action, entity, entityId, detail) {
   await db.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail) VALUES (?,?,?,?,?)')
     .run(userId || null, action, entity || '', String(entityId ?? ''), detail || '');
@@ -1300,5 +1351,5 @@ module.exports = {
   ready, db, driver, loadContentDoc, saveContentDoc,
   STAGES, ACTIVITY_KINDS, INSTALL_KINDS, INSTALL_STATUSES, FINANCE_CATEGORIES,
   hashPassword, verifyPassword, makePassword, normalizePhone, audit, DATA_DIR,
-  getRoles, getRole, invalidateRoles,
+  getRoles, getRole, invalidateRoles, getSetting, setSetting,
 };

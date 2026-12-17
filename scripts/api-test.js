@@ -641,6 +641,120 @@ async function main() {
       && r.data.some((a) => a.action === 'field.status')
       && r.data.some((a) => a.action === 'field.delete'));
 
+    console.log('\n== Профили, аватары и восстановление пароля ==');
+    // профиль: почта, права и название роли в /api/auth/me
+    r = await req('GET', '/api/auth/me', { token: AT2 });
+    check('me: email и permissions в ответе', r.status === 200
+      && r.data.email !== undefined && Array.isArray(r.data.permissions) && r.data.permissions.length > 0,
+      JSON.stringify(r.data).slice(0, 160));
+    check('me: название роли', r.status === 200 && !!r.data.role_name, String(r.data.role_name));
+
+    r = await req('PUT', '/api/profile', { token: AT2, body: { full_name: 'Администратор', email: 'admin@jetlab.test' } });
+    check('профиль: привязка почты', r.status === 200 && r.data.email === 'admin@jetlab.test', JSON.stringify(r.data));
+
+    r = await req('PUT', '/api/profile', { token: AT2, body: { email: 'not-an-email' } });
+    check('профиль: некорректная почта → 400', r.status === 400);
+
+    r = await req('POST', '/api/crm/users', { token: AT2, body: {
+      username: 'eng1', password: 'secret99', role: 'service_engineer',
+      full_name: 'Инженер', email: 'eng@jetlab.test',
+    } });
+    check('сотрудник с почтой создан', r.status === 200 && r.data.email === 'eng@jetlab.test', JSON.stringify(r.data));
+    const ET = (await req('POST', '/api/auth/login', { body: { username: 'eng1', password: 'secret99' } })).data.token;
+
+    r = await req('PUT', '/api/profile', { token: ET, body: { email: 'admin@jetlab.test' } });
+    check('профиль: почта уже занята → 400', r.status === 400);
+    r = await req('POST', '/api/crm/users', { token: AT2, body: {
+      username: 'eng2', password: 'secret99', role: 'manager', email: 'admin@jetlab.test',
+    } });
+    check('сотрудник с занятой почтой → 400', r.status === 400);
+
+    // аватар: загрузка → публичная отдача → удаление
+    const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    r = await req('POST', '/api/profile/avatar', { token: AT2, body: { image: 'data:image/png;base64,' + pngB64 } });
+    check('аватар загружен', r.status === 200 && !!r.data.avatar, JSON.stringify(r.data));
+    r = await req('GET', '/api/users/1/avatar');
+    check('аватар отдаётся публично (image/png)', r.status === 200
+      && String(r.headers['content-type'] || '').includes('image/png'));
+    r = await req('DELETE', '/api/profile/avatar', { token: AT2 });
+    check('аватар удалён', r.status === 200);
+    r = await req('GET', '/api/users/1/avatar');
+    check('аватар после удаления → 404', r.status === 404);
+    r = await req('GET', '/api/users/999/avatar');
+    check('аватар несуществующего → 404', r.status === 404);
+
+    // восстановление без SMTP: честная подсказка + лимит
+    r = await req('POST', '/api/auth/forgot', { body: { email: 'admin@jetlab.test' } });
+    check('forgot без SMTP → подсказка про администратора', r.status === 400
+      && /администратор/i.test(r.data.error || ''), JSON.stringify(r.data));
+    // лимит считается на «IP+почту» — те же 5 запросов одной почты
+    for (let i = 0; i < 4; i++) {
+      await req('POST', '/api/auth/forgot', { body: { email: 'admin@jetlab.test' } });
+    }
+    r = await req('POST', '/api/auth/forgot', { body: { email: 'admin@jetlab.test' } });
+    check('forgot: лимит 5/15 мин → 429', r.status === 429, String(r.status));
+
+    // ручной фолбэк: админ получает ссылку сброса для сотрудника
+    r = await req('POST', '/api/crm/users', { token: AT2, body: {
+      username: 'resetter', password: 'oldpass77', role: 'manager',
+      full_name: 'Тест Сброса', email: 'reset@jetlab.test',
+    } });
+    check('сотрудник для сброса создан', r.status === 200, JSON.stringify(r.data));
+    const resetterId = r.data.id;
+    const RT = (await req('POST', '/api/auth/login', { body: { username: 'resetter', password: 'oldpass77' } })).data.token;
+    r = await req('GET', '/api/auth/me', { token: RT });
+    check('сессия сотрудника жива до сброса', r.status === 200);
+
+    r = await req('POST', `/api/crm/users/${resetterId}/send-reset`, { token: ET });
+    check('send-reset: инженер без staff.manage → 403', r.status === 403, String(r.status));
+    r = await req('POST', `/api/crm/users/${resetterId}/send-reset`, { token: AT2 });
+    check('send-reset без SMTP → ссылка для копирования', r.status === 200
+      && r.data.sent === false && /reset=/.test(r.data.reset_url || ''), JSON.stringify(r.data));
+    const resetLink = new URL(r.data.reset_url);
+    const resetTok = resetLink.searchParams.get('reset');
+
+    // применение ссылки: новый пароль, токен одноразовый, сессии закрыты
+    r = await req('POST', '/api/auth/reset', { body: { token: 'bad-token', password: 'newpass777' } });
+    check('reset: неверный токен → 400', r.status === 400);
+    r = await req('POST', '/api/auth/reset', { body: { token: resetTok, password: 'short' } });
+    check('reset: короткий пароль → 400', r.status === 400);
+    r = await req('POST', '/api/auth/reset', { body: { token: resetTok, password: 'newpass777' } });
+    check('reset: пароль применён', r.status === 200 && r.data.ok, JSON.stringify(r.data));
+    r = await req('POST', '/api/auth/reset', { body: { token: resetTok, password: 'newpass777' } });
+    check('reset: токен одноразовый → 400', r.status === 400);
+    r = await req('GET', '/api/auth/me', { token: RT });
+    check('reset: прошлые сессии закрыты → 401', r.status === 401);
+    r = await req('POST', '/api/auth/login', { body: { username: 'resetter', password: 'oldpass77' } });
+    check('reset: старый пароль не работает', r.status === 401);
+    r = await req('POST', '/api/auth/login', { body: { username: 'resetter', password: 'newpass777' } });
+    check('reset: вход новым паролем', r.status === 200 && !!r.data.token);
+
+    // настройки SMTP: права, сохранение, пароль не отдаётся
+    r = await req('GET', '/api/admin/settings/smtp', { token: ET });
+    check('smtp: GET без staff.manage → 403', r.status === 403, String(r.status));
+    r = await req('PUT', '/api/admin/settings/smtp', { token: ET, body: { host: 'smtp.example.com' } });
+    check('smtp: PUT без staff.manage → 403', r.status === 403, String(r.status));
+    r = await req('GET', '/api/admin/settings/smtp', { token: AT2 });
+    check('smtp: GET (админ), не настроен', r.status === 200 && r.data.configured === false, JSON.stringify(r.data));
+    r = await req('PUT', '/api/admin/settings/smtp', { token: AT2, body: {
+      host: 'smtp.example.com', port: 465, secure: true, user: 'u1', pass: 'secret-smtp', from: 'no-reply@example.com',
+    } });
+    check('smtp: сохранено, configured=true, pass_set=true', r.status === 200
+      && r.data.configured === true && r.data.pass_set === true, JSON.stringify(r.data));
+    r = await req('GET', '/api/admin/settings/smtp', { token: AT2 });
+    check('smtp: пароль не отдаётся', r.status === 200 && r.data.pass === undefined && r.data.pass_set === true);
+    r = await req('PUT', '/api/admin/settings/smtp', { token: AT2, body: {
+      host: '', port: 587, secure: false, user: '', from: '',
+    } });
+    check('smtp: очищен (pass не затёрт)', r.status === 200 && r.data.configured === false
+      && r.data.pass_set === true, JSON.stringify(r.data));
+
+    // журнал аудита зафиксировал операции профиля
+    r = await req('GET', '/api/crm/audit', { token: AT2 });
+    const acts = Array.isArray(r.data) ? r.data.map((a) => a.action) : [];
+    check('аудит: profile.update и password.reset_self', acts.includes('profile.update')
+      && acts.includes('password.reset_self'), acts.slice(0, 12).join(','));
+
     console.log('\n== Защита: лимиты и заголовки ==');
     const attempts = [];
     for (let i = 0; i < 11; i++) {

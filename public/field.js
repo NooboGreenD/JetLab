@@ -293,6 +293,9 @@
   function showLogin(msg) {
     $('#app').hidden = true;
     $('#loginScreen').hidden = false;
+    $('#loginForm').hidden = false;
+    const fv = $('#forgotView');
+    if (fv) fv.hidden = true;
     const err = $('#loginErr');
     if (msg) { err.textContent = msg; err.hidden = false; } else { err.hidden = true; }
   }
@@ -300,6 +303,7 @@
   function showApp() {
     $('#loginScreen').hidden = true;
     $('#app').hidden = false;
+    renderProfileUi();
   }
 
   function logout(silent) {
@@ -710,6 +714,239 @@
 
   /* ============ запуск ============ */
 
+  /* ============ профиль: меню, аватар, почта, пароль ============ */
+
+  function initialsOf(name) {
+    const parts = String(name || '').trim().split(/\s+/);
+    return ((parts[0] || '?')[0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
+  }
+
+  /** Есть ли право (меню ссылок по правам; без списка прав — только admin). */
+  function hasPerm(p) {
+    if (!me) return false;
+    const perms = me.permissions;
+    if (!Array.isArray(perms)) return me.role === 'admin';
+    return perms.includes('*') || perms.includes(p);
+  }
+
+  /** Аватар в кнопке топбара + видимость ссылок меню. */
+  function renderProfileUi() {
+    const av = $('#profileAv');
+    if (av) {
+      av.innerHTML = '';
+      if (me && me.avatar) {
+        const img = document.createElement('img');
+        img.src = '/api/users/' + me.id + '/avatar?v=' + encodeURIComponent(me.avatar);
+        img.alt = '';
+        av.appendChild(img);
+      } else {
+        av.textContent = initialsOf(me ? (me.full_name || me.username) : '?');
+      }
+    }
+    const btn = $('#profileBtn');
+    if (btn && me) btn.title = 'Профиль: ' + (me.full_name || me.username);
+    const mAdmin = $('#menuAdmin');
+    const mCrm = $('#menuCrm');
+    if (mAdmin) mAdmin.hidden = !hasPerm('dashboard.view');
+    if (mCrm) mCrm.hidden = !hasPerm('crm.view');
+  }
+
+  /** Уменьшение картинки для аватара: canvas → JPEG ≤256px. */
+  function resizeImage(file, max) {
+    return new Promise((resolve, reject) => {
+      if (!file.type || !/^image\//.test(file.type)) return reject(new Error('Нужен файл изображения'));
+      if (file.size > 4 * 1024 * 1024) return reject(new Error('Файл больше 4 МБ'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Не удалось открыть изображение'));
+        img.onload = () => {
+          try {
+            const scale = Math.min(1, max / Math.max(img.width || max, img.height || max));
+            const w = Math.max(1, Math.round((img.width || max) * scale));
+            const h = Math.max(1, Math.round((img.height || max) * scale));
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const ctx = c.getContext('2d');
+            if (!ctx) return resolve(reader.result);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(c.toDataURL('image/jpeg', 0.85));
+          } catch { resolve(reader.result); }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function busy(btn, label, fn) {
+    if (btn.disabled) return;
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = label || 'Сохранение…';
+    try { await fn(); } finally { btn.disabled = false; btn.textContent = old; }
+  }
+
+  function closeProfile() {
+    const m = $('#profileModal');
+    if (m) m.hidden = true;
+  }
+
+  /** Модалка профиля: аватар, ФИО, почта, смена пароля. */
+  function openProfile() {
+    if (!me) return;
+    const bodyEl = $('#profileBody');
+    bodyEl.innerHTML = '';
+
+    // аватар
+    const avBox = el('div', 'profile-av');
+    const avImg = el('div', 'profile-av__img');
+    const renderAv = () => {
+      avImg.innerHTML = '';
+      if (me.avatar) {
+        const img = document.createElement('img');
+        img.src = '/api/users/' + me.id + '/avatar?v=' + encodeURIComponent(me.avatar);
+        img.alt = '';
+        avImg.appendChild(img);
+      } else {
+        avImg.textContent = initialsOf(me.full_name || me.username);
+      }
+    };
+    renderAv();
+    const avBtns = el('div', 'profile-av__btns');
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = 'image/png,image/jpeg,image/webp';
+    file.hidden = true;
+    const up = el('button', 'btn btn--ghost btn--sm', 'Загрузить фото');
+    up.type = 'button';
+    up.addEventListener('click', () => file.click());
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      await busy(up, 'Загрузка…', async () => {
+        try {
+          const dataUrl = await resizeImage(f, 256);
+          const r = await (await fetch('/api/profile/avatar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ image: dataUrl }),
+          })).json();
+          if (r.error) throw new Error(r.error);
+          me.avatar = r.avatar;
+          try { localStorage.setItem('jetlab_me', JSON.stringify(me)); } catch { /* ignore */ }
+          renderAv();
+          renderProfileUi();
+          toast('Аватар обновлён');
+        } catch (e) { toast(e.message || 'Ошибка загрузки', true); }
+        file.value = '';
+      });
+    });
+    avBtns.appendChild(up);
+    if (me.avatar) {
+      const delAv = el('button', 'btn btn--ghost btn--sm', 'Удалить аватар');
+      delAv.type = 'button';
+      delAv.addEventListener('click', async () => {
+        await busy(delAv, 'Удаление…', async () => {
+          try {
+            const r = await (await fetch('/api/profile/avatar', {
+              method: 'DELETE',
+              headers: { Authorization: 'Bearer ' + token },
+            })).json();
+            if (r.error) throw new Error(r.error);
+            me.avatar = '';
+            try { localStorage.setItem('jetlab_me', JSON.stringify(me)); } catch { /* ignore */ }
+            renderAv();
+            renderProfileUi();
+            toast('Аватар удалён');
+          } catch (e) { toast(e.message || 'Ошибка', true); }
+        });
+      });
+      avBtns.appendChild(delAv);
+    }
+    avBox.append(avImg, avBtns, file);
+    bodyEl.appendChild(avBox);
+
+    // поля
+    const mk = (label, type, value, ro) => {
+      const wrap = el('label', 'field');
+      const span = document.createElement('span');
+      span.textContent = label;
+      const inp = document.createElement('input');
+      if (type) inp.type = type;
+      inp.value = value || '';
+      if (ro) inp.readOnly = true;
+      wrap.append(span, inp);
+      bodyEl.appendChild(wrap);
+      return inp;
+    };
+    const fName = mk('Имя / ФИО', 'text', me.full_name);
+    const fEmail = mk('Почта (для восстановления пароля)', 'email', me.email);
+    mk('Логин', 'text', me.username, true);
+    mk('Роль', 'text', me.role_name || me.role, true);
+
+    const save = el('button', 'btn btn--primary', 'Сохранить');
+    save.type = 'button';
+    save.addEventListener('click', () => busy(save, 'Сохранение…', async () => {
+      try {
+        const res = await fetch('/api/profile', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ full_name: fName.value, email: fEmail.value }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Ошибка');
+        Object.assign(me, data);
+        try { localStorage.setItem('jetlab_me', JSON.stringify(me)); } catch { /* ignore */ }
+        renderProfileUi();
+        toast('Профиль сохранён');
+        closeProfile();
+      } catch (e) { toast(e.message, true); }
+    }));
+    bodyEl.appendChild(save);
+
+    // смена пароля
+    const pwSec = el('div', 'profile-pw');
+    const pwTitle = el('div', 'profile-pw__title', 'Смена пароля');
+    pwSec.appendChild(pwTitle);
+    const mkPw = (label) => {
+      const wrap = el('label', 'field');
+      const span = document.createElement('span');
+      span.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = 'password';
+      wrap.append(span, inp);
+      pwSec.appendChild(wrap);
+      return inp;
+    };
+    const pCur = mkPw('Текущий пароль');
+    const pNew = mkPw('Новый пароль');
+    const pRep = mkPw('Повторите новый');
+    const pwBtn = el('button', 'btn btn--ghost', 'Сменить пароль');
+    pwBtn.type = 'button';
+    pwBtn.addEventListener('click', () => busy(pwBtn, 'Смена…', async () => {
+      if (pNew.value !== pRep.value) return toast('Пароли не совпадают', true);
+      try {
+        const res = await fetch('/api/admin/password', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ currentPassword: pCur.value, newPassword: pNew.value }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Ошибка');
+        toast('Пароль изменён — войдите заново');
+        setTimeout(() => { closeProfile(); logout(true); showLogin('Пароль обновлён — войдите заново'); }, 900);
+      } catch (e) { toast(e.message, true); }
+    }));
+    pwSec.appendChild(pwBtn);
+    bodyEl.appendChild(pwSec);
+
+    $('#profileModal').hidden = false;
+  }
+
   async function boot() {
     try {
       const fresh = await api('/api/auth/me');
@@ -742,6 +979,74 @@
         btn.disabled = false;
       }
     });
+
+    // меню профиля (топбар)
+    $('#profileBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menu = $('#profileMenu');
+      menu.hidden = !menu.hidden;
+      $('#profileBtn').setAttribute('aria-expanded', String(!menu.hidden));
+    });
+    document.addEventListener('click', (e) => {
+      const menu = $('#profileMenu');
+      if (!menu || menu.hidden) return;
+      if (menu.contains(e.target) || $('#profileBtn').contains(e.target)) return;
+      menu.hidden = true;
+      $('#profileBtn').setAttribute('aria-expanded', 'false');
+    });
+    $('#menuProfile').addEventListener('click', () => {
+      $('#profileMenu').hidden = true;
+      openProfile();
+    });
+    $('#menuLogout').addEventListener('click', () => {
+      $('#profileMenu').hidden = true;
+      logout();
+    });
+    $('#profileClose').addEventListener('click', closeProfile);
+    $('#profileOverlay').addEventListener('click', closeProfile);
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (!$('#profileModal').hidden) { closeProfile(); return; }
+      const menu = $('#profileMenu');
+      if (menu && !menu.hidden) {
+        menu.hidden = true;
+        $('#profileBtn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    // восстановление пароля по почте (ссылка из письма открывается в /admin/)
+    $('#forgotLink').addEventListener('click', () => {
+      const msg = $('#forgotMsg');
+      msg.hidden = true;
+      msg.textContent = '';
+      $('#loginForm').hidden = true;
+      $('#forgotView').hidden = false;
+      $('#forgotEmail').focus();
+    });
+    $('#forgotBack').addEventListener('click', () => {
+      $('#forgotView').hidden = true;
+      $('#loginForm').hidden = false;
+    });
+    $('#forgotSend').addEventListener('click', () => busy($('#forgotSend'), 'Отправка…', async () => {
+      const msg = $('#forgotMsg');
+      msg.hidden = true;
+      try {
+        const res = await fetch('/api/auth/forgot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: $('#forgotEmail').value.trim() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Ошибка');
+        msg.textContent = data.message || 'Письмо отправлено';
+        msg.classList.add('is-ok');
+        msg.hidden = false;
+      } catch (e) {
+        msg.textContent = e.message;
+        msg.classList.remove('is-ok');
+        msg.hidden = false;
+      }
+    }));
 
     // топбар
     $('#refreshBtn').addEventListener('click', async () => {

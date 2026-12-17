@@ -6,6 +6,15 @@ const express = require('express');
 const { db, STAGES, ACTIVITY_KINDS, makePassword, normalizePhone, audit,
   getRoles, getRole, invalidateRoles } = require('./db');
 const { requirePerm, PERM_MATRIX, parsePerms } = require('./permissions');
+const { sendMail, resetUrl, makeResetToken, createResetRecord, RESET_SUBJECT, resetEmailHtml } = require('./mailer');
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/** Валидация почты при привязке к сотруднику: '' разрешён (почта необязательна). */
+function normalizeEmail(v) {
+  const email = String(v || '').trim().toLowerCase();
+  if (email && !EMAIL_RE.test(email)) return { error: 'Некорректный адрес почты' };
+  return { email };
+}
 
 /** Обёртка async-хендлера: ошибка → next(err) (Express4 не ловит промисы). */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -376,7 +385,7 @@ router.get('/stats', requirePerm('dashboard', 'view'), ah(async (req, res) => {
 /* ================= сотрудники (admin) ================= */
 router.get('/users', requirePerm('staff', 'view'), ah(async (req, res) => {
   const rows = await db.prepare(`
-    SELECT u.id, u.username, u.full_name, u.role, u.active, u.created_at,
+    SELECT u.id, u.username, u.full_name, u.email, u.role, u.active, u.created_at,
       (SELECT COUNT(*) FROM clients c WHERE c.owner_id = u.id) AS clients_count,
       (SELECT COUNT(*) FROM deals d WHERE d.owner_id = u.id AND d.stage NOT IN ('done','declined')) AS open_deals
     FROM users u ORDER BY u.role, u.username`).all();
@@ -393,10 +402,15 @@ router.post('/users', requirePerm('staff', 'manage'), ah(async (req, res) => {
   if (await db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
     return res.status(400).json({ error: 'Такой логин уже существует' });
   }
+  const em = normalizeEmail(b.email);
+  if (em.error) return res.status(400).json({ error: em.error });
+  if (em.email && await db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(em.email)) {
+    return res.status(400).json({ error: 'Эта почта уже привязана к другой учётной записи' });
+  }
   const { salt, hash } = makePassword(password);
-  const r = await db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?,?,?,?,?)').run(username, hash, salt, b.role, String(b.full_name || '').trim());
+  const r = await db.prepare('INSERT INTO users (username, password_hash, salt, role, full_name, email) VALUES (?,?,?,?,?,?)').run(username, hash, salt, b.role, String(b.full_name || '').trim(), em.email || '');
   await audit(req.user.id, 'user.create', 'user', r.lastInsertRowid, `${username} (${b.role})`);
-  res.json(await db.prepare('SELECT id, username, full_name, role, active, created_at FROM users WHERE id = ?').get(r.lastInsertRowid));
+  res.json(await db.prepare('SELECT id, username, full_name, email, role, active, created_at FROM users WHERE id = ?').get(r.lastInsertRowid));
 }));
 
 router.patch('/users/:id', requirePerm('staff', 'manage'), ah(async (req, res) => {
@@ -410,7 +424,17 @@ router.patch('/users/:id', requirePerm('staff', 'manage'), ah(async (req, res) =
   const role = b.role !== undefined ? b.role : row.role;
   const active = b.active !== undefined ? (b.active ? 1 : 0) : row.active;
   const fullName = b.full_name !== undefined ? String(b.full_name).trim() : row.full_name;
-  await db.prepare('UPDATE users SET role = ?, active = ?, full_name = ? WHERE id = ?').run(role, active, fullName, row.id);
+  let email = row.email || '';
+  if (b.email !== undefined) {
+    const em = normalizeEmail(b.email);
+    if (em.error) return res.status(400).json({ error: em.error });
+    email = em.email || '';
+    if (email) {
+      const dup = await db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(email, row.id);
+      if (dup) return res.status(400).json({ error: 'Эта почта уже привязана к другой учётной записи' });
+    }
+  }
+  await db.prepare('UPDATE users SET role = ?, active = ?, full_name = ?, email = ? WHERE id = ?').run(role, active, fullName, email, row.id);
   if (active === 0) await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
   if (b.password) {
     const pwd = String(b.password);
@@ -421,7 +445,26 @@ router.patch('/users/:id', requirePerm('staff', 'manage'), ah(async (req, res) =
     await audit(req.user.id, 'user.password_reset', 'user', row.id, row.username);
   }
   await audit(req.user.id, 'user.update', 'user', row.id, `${row.username}: role=${role}, active=${active}`);
-  res.json(await db.prepare('SELECT id, username, full_name, role, active, created_at FROM users WHERE id = ?').get(row.id));
+  res.json(await db.prepare('SELECT id, username, full_name, email, role, active, created_at FROM users WHERE id = ?').get(row.id));
+}));
+
+/* Письмо со ссылкой сброса пароля. SMTP настроен → письмо;
+   нет/ошибка → { sent:false, reset_url } — админ копирует ссылку вручную. */
+router.post('/users/:id/send-reset', requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Сотрудник не найден' });
+  if (!row.active) return res.status(400).json({ error: 'Сотрудник отключён — письмо не отправить' });
+  if (!row.email) return res.status(400).json({ error: 'У сотрудника не указана почта — привяжите её в профиле' });
+  const { token, hash } = makeResetToken();
+  await createResetRecord(row.id, hash);
+  const url = resetUrl(req, token);
+  const sent = await sendMail({
+    to: row.email, subject: RESET_SUBJECT, html: resetEmailHtml(url),
+    text: `Установите новый пароль: ${url}`,
+  });
+  await audit(req.user.id, 'user.reset_email', 'user', row.id, `${row.username} → ${row.email} (sent=${sent.ok ? 1 : 0})`);
+  if (sent.ok) return res.json({ ok: true, sent: true });
+  res.json({ ok: true, sent: false, reset_url: url, reason: sent.reason, error: sent.error || null });
 }));
 
 router.delete('/users/:id', requirePerm('staff', 'manage'), ah(async (req, res) => {

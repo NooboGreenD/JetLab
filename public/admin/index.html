@@ -43,8 +43,36 @@
 
       <p class="login__error" id="loginError" role="alert"></p>
       <button class="btn btn--primary btn--block" type="submit">Войти</button>
+      <button class="login__link" type="button" id="forgotLink">Забыли пароль?</button>
       <a class="login__back" href="/">← На сайт</a>
     </form>
+
+    <div class="login__card" id="forgotView" hidden>
+      <h1>Восстановление</h1>
+      <p class="login__sub">Укажите почту, привязанную к учётной записи — пришлём ссылку для смены пароля</p>
+      <label class="field">
+        <span>Почта</span>
+        <input type="email" id="forgotEmail" autocomplete="email" placeholder="name@domain.tld">
+      </label>
+      <p class="login__error" id="forgotMsg" role="alert"></p>
+      <button class="btn btn--primary btn--block" type="button" id="forgotSend">Отправить ссылку</button>
+      <button class="login__link" type="button" id="forgotBack">← Вернуться ко входу</button>
+    </div>
+
+    <div class="login__card" id="resetView" hidden>
+      <h1>Новый пароль</h1>
+      <p class="login__sub">Придумайте пароль для входа — старые сессии будут закрыты</p>
+      <label class="field">
+        <span>Новый пароль</span>
+        <input type="password" id="resetPw1" autocomplete="new-password" minlength="6" placeholder="••••••••">
+      </label>
+      <label class="field">
+        <span>Повторите пароль</span>
+        <input type="password" id="resetPw2" autocomplete="new-password" minlength="6" placeholder="••••••••">
+      </label>
+      <p class="login__error" id="resetMsg" role="alert"></p>
+      <button class="btn btn--primary btn--block" type="button" id="resetSave">Установить пароль</button>
+    </div>
   </div>
 
   <!-- ===== ПАНЕЛЬ ===== -->
@@ -60,9 +88,21 @@
           <button type="button" class="theme-switch__btn" data-theme-set="dark">🌙 Тёмная</button>
           <button type="button" class="theme-switch__btn" data-theme-set="light">☀️ Светлая</button>
         </div>
-        <div class="topbar__user">
-          <span class="topbar__user-name" id="userName">—</span>
-          <span class="topbar__user-role" id="userRole">—</span>
+        <div class="topbar__user topbar__user--menu">
+          <button type="button" class="profile-chip" id="profileMenuBtn" aria-haspopup="menu" aria-expanded="false" title="Меню профиля">
+            <span class="profile-chip__av" id="userAvatar">—</span>
+            <span class="profile-chip__text">
+              <span class="topbar__user-name" id="userName">—</span>
+              <span class="topbar__user-role" id="userRole">—</span>
+            </span>
+            <span class="profile-chip__caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="profile-menu" id="profileMenu" role="menu" hidden>
+            <button type="button" class="profile-menu__item" id="menuProfile" role="menuitem">👤 Профиль</button>
+            <a class="profile-menu__item" id="menuAdmin" href="/admin/" role="menuitem">🏠 Админ-панель</a>
+            <a class="profile-menu__item" id="menuCrm" href="/admin/?tab=crm" role="menuitem">🗂 CRM</a>
+            <button type="button" class="profile-menu__item" id="menuLogout" role="menuitem">⎋ Выйти</button>
+          </div>
         </div>
         <a href="/" class="btn btn--ghost btn--sm" target="_blank">Открыть сайт ↗</a>
         <button class="btn btn--ghost btn--sm" id="logoutBtn" type="button">Выйти</button>

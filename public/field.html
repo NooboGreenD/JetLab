@@ -35,8 +35,25 @@
       </label>
       <button class="btn btn--primary btn--block" type="submit">Войти</button>
       <p class="login__err" id="loginErr" hidden></p>
+      <button class="login__link" type="button" id="forgotLink">Забыли пароль?</button>
       <a class="login__back" href="/admin/">← Админ-панель</a>
     </form>
+
+    <div class="login__card" id="forgotView" hidden>
+      <div class="logo">
+        <span class="bars" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+        <span class="logo__name">JetLab</span>
+      </div>
+      <h1>Восстановление</h1>
+      <p class="login__sub">Укажите почту, привязанную к учётной записи</p>
+      <label class="field">
+        <span>Почта</span>
+        <input type="email" id="forgotEmail" autocomplete="email" placeholder="name@domain.tld">
+      </label>
+      <p class="login__err" id="forgotMsg" hidden></p>
+      <button class="btn btn--primary btn--block" type="button" id="forgotSend">Отправить ссылку</button>
+      <button class="login__link" type="button" id="forgotBack">← Вернуться ко входу</button>
+    </div>
   </div>
 
   <!-- ===== ПРИЛОЖЕНИЕ ===== -->
@@ -47,6 +64,17 @@
         <b>Выезды</b>
       </div>
       <div class="topbar__actions">
+        <div class="topbar__user topbar__user--menu">
+          <button class="profile-btn" id="profileBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Профиль">
+            <span class="profile-btn__av" id="profileAv">—</span>
+          </button>
+          <div class="profile-menu" id="profileMenu" role="menu" hidden>
+            <button type="button" class="profile-menu__item" id="menuProfile" role="menuitem">👤 Профиль</button>
+            <a class="profile-menu__item" id="menuAdmin" href="/admin/" role="menuitem" hidden>🏠 Админ-панель</a>
+            <a class="profile-menu__item" id="menuCrm" href="/admin/?tab=crm" role="menuitem" hidden>🗂 CRM</a>
+            <button type="button" class="profile-menu__item" id="menuLogout" role="menuitem">⎋ Выйти</button>
+          </div>
+        </div>
         <span class="net-badge" id="netBadge">Онлайн</span>
         <span class="net-badge net-badge--queue" id="queueBadge" hidden>0</span>
         <button class="icon-btn" id="refreshBtn" type="button" title="Обновить" aria-label="Обновить">⟳</button>
@@ -111,6 +139,18 @@
   </div>
 
   <div class="toast" id="toast" role="status"></div>
+
+  <!-- ===== ПРОФИЛЬ ===== -->
+  <div class="pmodal" id="profileModal" hidden>
+    <div class="pmodal__overlay" id="profileOverlay"></div>
+    <div class="pmodal__card" role="dialog" aria-modal="true" aria-label="Профиль">
+      <div class="pmodal__head">
+        <b>Профиль</b>
+        <button class="icon-btn" id="profileClose" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="pmodal__body" id="profileBody"></div>
+    </div>
+  </div>
 
   <script src="/field.js"></script>
 </body>

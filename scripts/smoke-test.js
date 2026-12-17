@@ -22,7 +22,8 @@ const STAGES = ['new', 'diagnosis', 'approval', 'work', 'done', 'declined'].map(
   color: '#fff', count: 1, sum: 1000,
 }));
 const FIX = {
-  me: { id: 1, username: 'admin', role: 'admin', full_name: 'Администратор' },
+  me: { id: 1, username: 'admin', role: 'admin', full_name: 'Администратор',
+    email: 'admin@jetlab.test', avatar: '', permissions: ['*'] },
   stats: {
     leads_today: 2, clients_total: 8, deals_open: 5, deals_open_sum: 50000, done_count_30d: 1, done_sum_30d: 1000,
     tasks_today: 1, tasks_overdue: 0, funnel: STAGES, stale: [], recent_deals: [],
@@ -34,8 +35,8 @@ const FIX = {
   deals: [{ id: 1, client_id: 1, title: 'Ремонт МФУ', service: '', amount: 2200, stage: 'new', priority: 'high', owner_id: 2, position: 0, created_at: '2026-11-20 10:00:00', updated_at: '2026-11-29 10:00:00', closed_at: null, client_name: 'Тест Клиент', client_phone: '', owner_name: 'Менеджер' }],
   activities: [{ id: 1, client_id: 1, deal_id: null, kind: 'task', text: 'Позвонить клиенту', due_date: '2026-12-01', done: 0, author_id: 2, created_at: '2026-11-28 10:00:00', done_at: null, client_name: 'Тест Клиент', deal_title: null, author_name: 'Менеджер' }],
   users: [
-    { id: 1, username: 'admin', full_name: 'Администратор', role: 'admin', active: 1, created_at: '', clients_count: 0, open_deals: 0 },
-    { id: 2, username: 'manager', full_name: 'Менеджер', role: 'manager', active: 1, created_at: '', clients_count: 1, open_deals: 1 },
+    { id: 1, username: 'admin', full_name: 'Администратор', email: 'admin@jetlab.test', role: 'admin', active: 1, created_at: '', clients_count: 0, open_deals: 0 },
+    { id: 2, username: 'manager', full_name: 'Менеджер', email: 'manager@jetlab.test', role: 'manager', active: 1, created_at: '', clients_count: 1, open_deals: 1 },
   ],
   requests: [{ id: 'r1', name: 'Пётр', phone: '+79991234567', message: 'Не печатает', read: 0, created_at: '2026-11-30 09:00:00', service: 'Принтер', email: '', client_id: 1, deal_id: 1, deal_title: 'Ремонт МФУ', deal_stage: 'new', client_name: 'Тест Клиент' }],
 };
@@ -196,6 +197,7 @@ async function testAdmin() {
       return { body: content };
     },
     '/api/admin/requests': { body: FIX.requests },
+    '/api/admin/settings/smtp': { body: { host: '', port: 587, secure: false, user: '', from: '', pass_set: false, configured: false } },
     '/api/crm/stats': { body: FIX.stats },
     '/api/crm/clients/1': { body: FIX.clientDetail },
     '/api/crm/clients': { body: FIX.clients },
@@ -322,7 +324,7 @@ async function testAdmin() {
           id: 1, user_id: 2, user_name: 'Менеджер', is_admin: false,
           text: 'Привет, **жирный** и *курсив*\n> цитата\n@Администратор, посмотри',
           edited: true, edited_at: '2026-11-30 12:01:00',
-          created_at: '2026-11-30 12:00:00', attachments: [],
+          created_at: '2026-11-30 12:00:00', attachments: [], avatar: 'u2-1700000000000.png',
         }],
         has_more: true,
       } };
@@ -335,6 +337,15 @@ async function testAdmin() {
 
   const d = window.document;
   check('экран входа показан', d.querySelector('#loginScreen').style.display !== 'none' && d.querySelector('#app').hidden);
+
+  // восстановление пароля: вид «Забыли пароль?»
+  check('логин: ссылка «Забыли пароль?»', !!d.querySelector('#forgotLink'));
+  d.querySelector('#forgotLink').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('логин: вид восстановления открыт', !d.querySelector('#forgotView').hidden && d.querySelector('#loginForm').hidden);
+  d.querySelector('#forgotBack').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('логин: возврат к форме входа', !d.querySelector('#loginForm').hidden && d.querySelector('#forgotView').hidden);
 
   const lf = d.querySelector('#loginForm');
   lf.elements.username.value = 'admin';
@@ -350,6 +361,29 @@ async function testAdmin() {
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
   check('бейдж чата = 2', d.querySelector('#badgeChat') && d.querySelector('#badgeChat').textContent === '2' && !d.querySelector('#badgeChat').hidden);
   check('пользователь в шапке', d.querySelector('#userName').textContent === 'Администратор');
+
+  // меню профиля: кнопка, пункки по правам, модалка профиля
+  check('шапка: кнопка меню профиля с аватаром', !!d.querySelector('#profileMenuBtn') && !!d.querySelector('#userAvatar'));
+  d.querySelector('#profileMenuBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('меню профиля открылось', !d.querySelector('#profileMenu').hidden);
+  check('меню: Профиль / Админ-панель / CRM / Выйти',
+    !!d.querySelector('#menuProfile') && !d.querySelector('#menuAdmin').hidden
+    && !d.querySelector('#menuCrm').hidden && !!d.querySelector('#menuLogout'));
+  d.querySelector('#menuProfile').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('профиль: модалка открыта', !d.querySelector('#modalRoot').hidden
+    && /Профиль/.test((d.querySelector('#modalRoot .modal') || {}).textContent || ''));
+  check('профиль: аватар, почта, смена пароля',
+    !!d.querySelector('#modalRoot .profile-av')
+    && [...d.querySelectorAll('#modalRoot input')].some((i) => i.type === 'email')
+    && /Смена пароля/.test(d.querySelector('#modalRoot').textContent || ''));
+  const pmOv = d.querySelector('#modalRoot .modal-overlay');
+  pmOv.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  pmOv.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('профиль: модалка закрыта', d.querySelector('#modalRoot').hidden);
+  check('меню закрылось после действия', d.querySelector('#profileMenu').hidden);
   check('вкладок «Отзывы» и «Вопросы» нет',
     ![...d.querySelectorAll('.nav-item')].some((b) => /Отзыв|Вопрос/.test(b.textContent)));
 
@@ -448,6 +482,11 @@ async function testAdmin() {
   check('сотрудники: 2 строки', d.querySelectorAll('.table tbody tr').length === 2);
   check('сотрудники: поле пароля — input[type=password]', !!d.querySelector('#tabBody input[type="password"]'));
   check('сотрудники: кнопка создания', [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Создать сотрудника')));
+  check('сотрудники: колонка «Почта»', /Почта/.test((d.querySelector('#tabBody table thead') || {}).textContent || ''));
+  check('сотрудники: поле почты при создании', !!d.querySelector('#tabBody input[type="email"]'));
+  check('сотрудники: карточка SMTP-настроек',
+    /Восстановление пароля по почте/.test((d.querySelector('#tabBody') || {}).textContent || ''));
+  check('сотрудники: почта в строках', /admin@jetlab\.test/.test((d.querySelector('#tabBody table tbody') || {}).textContent || ''));
 
   // доступ: роли и права
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'access').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -592,6 +631,7 @@ async function testAdmin() {
   check('чат: цитата', chatHtml.includes('<blockquote>цитата</blockquote>'));
   check('чат: упоминание подсвечено', chatHtml.includes('<span class="mention">@Администратор</span>'));
   check('чат: отметка «изменено»', chatHtml.includes('изменено'));
+  check('чат: аватар-картинка вместо инициалов', chatHtml.includes('<img') && chatHtml.includes('/api/users/2/avatar'));
   check('чат: бейдж сброшен после открытия', d.querySelector('#badgeChat').hidden);
   check('чат: кнопка «показать ранее»', !!d.querySelector('.chat__older'));
   check('чат: 5 кнопок форматирования', d.querySelectorAll('.chat__fmt[data-fmt]').length === 5,
@@ -695,7 +735,8 @@ async function testFieldPage() {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'field.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'http://localhost/field.html', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
-  const FME = { id: 1, username: 'admin', role: 'admin', full_name: 'Администратор' };
+  const FME = { id: 1, username: 'admin', role: 'admin', full_name: 'Администратор',
+    email: 'admin@jetlab.test', avatar: '', permissions: ['*'] };
   const FST = [
     { code: 'scheduled', name: 'Запланирован', color: '#3b82f6' },
     { code: 'on_way', name: 'В пути', color: '#f59e0b' },
@@ -753,6 +794,15 @@ async function testFieldPage() {
     html.includes('manifest.webmanifest') && html.includes('theme-color')
     && fieldJs.includes('serviceWorker.register'));
 
+  // восстановление пароля на экране входа
+  check('field: ссылка «Забыли пароль?»', !!d.querySelector('#forgotLink'));
+  d.querySelector('#forgotLink').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('field: вид восстановления открыт', !d.querySelector('#forgotView').hidden && d.querySelector('#loginForm').hidden);
+  d.querySelector('#forgotBack').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('field: возврат к форме входа', !d.querySelector('#loginForm').hidden && d.querySelector('#forgotView').hidden);
+
   const flf = d.querySelector('#loginForm');
   flf.elements.username.value = 'admin';
   flf.elements.password.value = 'x';
@@ -767,6 +817,26 @@ async function testFieldPage() {
   check('field: кнопка «+ Выезд» по правам', !d.querySelector('#newBtn').hidden);
   check('field: чипы статусов (Все + 5)', d.querySelectorAll('#statusChips .chip').length === 6,
     `got ${d.querySelectorAll('#statusChips .chip').length}`);
+
+  // меню профиля: кнопка, ссылки по правам, модалка
+  check('field: кнопка профиля в топбаре', !!d.querySelector('#profileBtn') && !!d.querySelector('#profileAv'));
+  d.querySelector('#profileBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('field: меню профиля открылось', !d.querySelector('#profileMenu').hidden);
+  check('field: меню — Профиль / Админ-панель / CRM / Выйти',
+    !!d.querySelector('#menuProfile') && !d.querySelector('#menuAdmin').hidden
+    && !d.querySelector('#menuCrm').hidden && !!d.querySelector('#menuLogout'));
+  d.querySelector('#menuProfile').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('field: модалка профиля открыта (аватар, почта, пароль)',
+    !d.querySelector('#profileModal').hidden
+    && !!d.querySelector('#profileBody .profile-av')
+    && [...d.querySelectorAll('#profileBody input')].some((i) => i.type === 'email')
+    && /Смена пароля/.test(d.querySelector('#profileBody').textContent || ''));
+  d.querySelector('#profileClose').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('field: модалка профиля закрыта', d.querySelector('#profileModal').hidden);
+  check('field: меню закрылось', d.querySelector('#profileMenu').hidden);
 
   // карточка
   cards[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
