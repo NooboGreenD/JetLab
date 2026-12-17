@@ -20,6 +20,7 @@ const PERM_MATRIX = [
   { module: 'crm', title: 'Клиенты и сделки', actions: ['view', 'create', 'update', 'delete', 'export'] },
   { module: 'requests', title: 'Заявки', actions: ['view', 'update', 'delete'] },
   { module: 'repair', title: 'Сервисный центр (ремонт)', actions: ['view', 'create', 'update', 'delete'] },
+  { module: 'field', title: 'Выездные работы', actions: ['view', 'create', 'update', 'delete'] },
   { module: 'tasks', title: 'Задачи', actions: ['view', 'create', 'update'] },
   { module: 'chat', title: 'Чат', actions: ['view', 'create', 'update'] },
   { module: 'install', title: 'Монтажные проекты', actions: ['view', 'create', 'update', 'delete', 'export'] },

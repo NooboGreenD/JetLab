@@ -258,6 +258,7 @@
     { id: 'tasks', title: 'Задачи', special: 'tasks' },
     { id: 'requests', title: 'Заявки', special: 'requests' },
     { id: 'repair', title: 'Ремонт', special: 'repair', subtitle: 'Сервисные заявки: оборудование, статусы, запчасти, акты' },
+    { id: 'field', title: 'Выезды', special: 'field', subtitle: 'Выездные работы: адрес, статус, гео-отметки, мобильный PWA' },
     { id: 'chat', title: 'Чат', special: 'chat', subtitle: 'Внутренние сообщения сотрудников' },
     { group: 'Монтаж' },
     { id: 'install', title: 'Проекты', special: 'install', subtitle: 'Монтажные объекты: видеонаблюдение и электромонтаж, сметы и прибыль' },
@@ -2829,6 +2830,467 @@
     w.document.close();
   }
 
+  /* ======================= ВЫЕЗДНЫЕ РАБОТЫ (И2) ======================= */
+
+  let fieldStatusesCache = [];
+  let fieldEngineersCache = [];
+  let fieldRights = { create: false, update: false, delete: false };
+
+  // следующие статусы для быстрых кнопок (завершённые — конечные)
+  const FIELD_NEXT = {
+    scheduled: ['on_way', 'cancelled'],
+    on_way: ['on_site', 'cancelled'],
+    on_site: ['done', 'cancelled'],
+    done: [], cancelled: [],
+  };
+
+  function fieldChip(v) {
+    const status = typeof v === 'string' ? v : (v && v.status);
+    const st = fieldStatusesCache.find((x) => x.code === status);
+    const name = (typeof v === 'object' && v && v.status_name) || (st && st.name) || status;
+    const color = (typeof v === 'object' && v && v.status_color) || (st && st.color) || '#8a8a92';
+    const el = document.createElement('span');
+    el.className = 'pill';
+    el.textContent = name;
+    el.style.borderColor = color + '59';
+    el.style.color = color;
+    el.style.background = color + '1f';
+    return el;
+  }
+
+  const fieldPlanStr = (s) => (s ? String(s).replace('T', ' ').slice(0, 16) : '');
+
+  async function renderFieldTab(body) {
+    body.innerHTML = '';
+    const filt = state.fieldFilter || (state.fieldFilter = { status: '', q: '' });
+
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+    const statusSel = document.createElement('select');
+    statusSel.innerHTML = '<option value="">Все статусы</option>';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'toolbar__search';
+    search.placeholder = 'Поиск: номер, объект, адрес, клиент…';
+    search.value = filt.q;
+    const newBtn = document.createElement('button');
+    newBtn.className = 'btn btn--primary';
+    newBtn.textContent = '+ Новый выезд';
+    newBtn.hidden = true;
+    const mobBtn = document.createElement('button');
+    mobBtn.className = 'btn btn--ghost';
+    mobBtn.textContent = '📱 Мобильный';
+    mobBtn.title = 'Открыть мобильный PWA-клиент выездов (офлайн-режим)';
+    bar.append(statusSel, search, newBtn, mobBtn);
+    body.appendChild(bar);
+
+    const cards = document.createElement('div');
+    cards.className = 'stat-cards';
+    const listCard = document.createElement('div');
+    listCard.className = 'card';
+    body.append(cards, listCard);
+
+    statusSel.addEventListener('change', () => { filt.status = statusSel.value; draw(); });
+    search.addEventListener('input', debounce(() => { filt.q = search.value.trim(); draw(); }, 300));
+    newBtn.addEventListener('click', () => openFieldModal(null, () => draw()));
+    mobBtn.addEventListener('click', () => window.open('/field.html', '_blank', 'noopener'));
+
+    async function draw() {
+      const qs = new URLSearchParams();
+      if (filt.status) qs.set('status', filt.status);
+      if (filt.q) qs.set('q', filt.q);
+      let data;
+      try { data = await api('/api/field/visits' + (qs.toString() ? '?' + qs : '')); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); return; }
+
+      fieldStatusesCache = data.statuses || [];
+      fieldEngineersCache = data.engineers || [];
+      fieldRights = data.rights || fieldRights;
+      newBtn.hidden = !fieldRights.create;
+
+      const keep = statusSel.value;
+      statusSel.innerHTML = '<option value="">Все статусы</option>'
+        + fieldStatusesCache.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('');
+      statusSel.value = keep;
+
+      const visits = data.visits || [];
+      const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      const isTerminal = (v) => ['done', 'cancelled'].includes(v.status);
+      const active = visits.filter((v) => !isTerminal(v));
+      const onWay = visits.filter((v) => v.status === 'on_way');
+      const onSite = visits.filter((v) => v.status === 'on_site');
+      const overdue = active.filter((v) => v.planned_at && fieldPlanStr(v.planned_at) < now);
+
+      cards.innerHTML = '';
+      cards.append(
+        statCard('Активных', String(active.length), 'в работе и по плану', 'var(--blue)'),
+        statCard('В пути', String(onWay.length), 'инженер выехал', 'var(--gold)'),
+        statCard('На месте', String(onSite.length), 'работы идут', '#a855f7'),
+        statCard('Просрочены', String(overdue.length), 'план прошёл', overdue.length ? 'var(--red)' : 'var(--white)'),
+      );
+
+      listCard.innerHTML = '<div class="card__title">Выездные работы</div>';
+      if (!visits.length) {
+        listCard.appendChild(noteEl(filt.q || filt.status
+          ? 'Ничего не найдено — измените фильтр.'
+          : 'Выездов нет. Нажмите «+ Новый выезд», чтобы назначить выезд к клиенту, или откройте мобильный клиент.'));
+        return;
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'table';
+      tbl.innerHTML = '<thead><tr><th>№</th><th>Клиент</th><th>Объект и адрес</th><th>Статус</th><th>Инженер</th><th>План</th></tr></thead><tbody></tbody>';
+      const tb = tbl.querySelector('tbody');
+      visits.forEach((v) => {
+        const tr = document.createElement('tr');
+        tr.style.cursor = 'pointer';
+        tr.title = 'Открыть выезд';
+        tr.addEventListener('click', () => openFieldModal(v.id, () => draw()));
+
+        const numTd = document.createElement('td');
+        numTd.className = 'table__mono';
+        numTd.textContent = v.number;
+        tr.appendChild(numTd);
+
+        const cliTd = document.createElement('td');
+        cliTd.className = 'table__muted';
+        cliTd.textContent = v.client_name || '—';
+        tr.appendChild(cliTd);
+
+        const objTd = document.createElement('td');
+        const objMain = document.createElement('div');
+        objMain.className = 'table__main';
+        objMain.textContent = v.title || '—';
+        objTd.appendChild(objMain);
+        if (v.address) {
+          const addr = document.createElement('div');
+          addr.className = 'table__muted';
+          addr.textContent = v.address;
+          objTd.appendChild(addr);
+        }
+        tr.appendChild(objTd);
+
+        const stTd = document.createElement('td');
+        stTd.appendChild(fieldChip(v));
+        tr.appendChild(stTd);
+
+        const engTd = document.createElement('td');
+        engTd.className = 'table__muted';
+        engTd.textContent = v.engineer_name || '—';
+        tr.appendChild(engTd);
+
+        const planTd = document.createElement('td');
+        planTd.textContent = fieldPlanStr(v.planned_at) || '—';
+        if (!isTerminal(v) && v.planned_at && fieldPlanStr(v.planned_at) < now) planTd.style.color = 'var(--red)';
+        tr.appendChild(planTd);
+
+        tb.appendChild(tr);
+      });
+      wrap.appendChild(tbl);
+      listCard.appendChild(wrap);
+    }
+
+    await draw();
+  }
+
+  /* ---------- карточка выезда ---------- */
+  function fieldTimeToInput(s) {
+    if (!s) return '';
+    return String(s).replace('T', ' ').slice(0, 16).replace(' ', 'T');
+  }
+
+  async function openFieldModal(id, afterSave) {
+    openModal(id ? 'Выезд к клиенту' : 'Новый выезд', async (m, close) => {
+      m.innerHTML = '<p class="empty-note">Загрузка…</p>';
+      let visit = null;
+      if (id) {
+        try { visit = await api('/api/field/visits/' + id); }
+        catch (e) { m.innerHTML = `<p class="empty-note">${esc(e.message)}</p>`; return; }
+      }
+      m.innerHTML = '';
+
+      // --- заголовок: номер + статус-чип ---
+      const head = document.createElement('div');
+      head.className = 'row-actions';
+      head.style.marginBottom = '12px';
+      if (visit) {
+        const num = document.createElement('strong');
+        num.textContent = visit.number;
+        head.appendChild(num);
+        head.appendChild(fieldChip(visit));
+        const cli = document.createElement('span');
+        cli.className = 'empty-note';
+        cli.textContent = `${visit.client_name}${visit.client_phone ? ' · ' + visit.client_phone : ''}`;
+        head.appendChild(cli);
+      }
+      m.appendChild(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'grid-2';
+      m.appendChild(grid);
+
+      // клиент
+      const cliSel = document.createElement('select');
+      if (visit) {
+        cliSel.innerHTML = `<option value="${visit.client_id}">${esc(visit.client_name)}</option>`;
+        cliSel.value = String(visit.client_id);
+        cliSel.disabled = true;
+      } else {
+        cliSel.innerHTML = '<option value="">— выберите клиента —</option>';
+        try { await loadClientsForSelect(cliSel, '— выберите клиента —'); } catch { /* ignore */ }
+      }
+      const mkField = (label, el) => {
+        const lab = document.createElement('label');
+        lab.className = 'field';
+        const span = document.createElement('span');
+        span.textContent = label;
+        lab.append(span, el);
+        grid.appendChild(lab);
+        return lab;
+      };
+      mkField('Клиент *', cliSel);
+
+      // инженер
+      const engSel = document.createElement('select');
+      engSel.innerHTML = '<option value="">Не назначен</option>';
+      if (!fieldEngineersCache.length) {
+        try { fieldEngineersCache = (await api('/api/field/visits')).engineers || []; } catch { /* ignore */ }
+      }
+      fieldEngineersCache.forEach((u) => {
+        const o = document.createElement('option');
+        o.value = u.id;
+        o.textContent = u.full_name || u.username;
+        engSel.appendChild(o);
+      });
+      if (visit && visit.engineer_id) engSel.value = String(visit.engineer_id);
+      mkField('Инженер', engSel);
+
+      // объект и адрес
+      const titleInp = document.createElement('input');
+      titleInp.type = 'text';
+      titleInp.maxLength = 300;
+      titleInp.placeholder = 'Например: обследование офиса на 2 этаже';
+      titleInp.value = visit ? visit.title : '';
+      mkField('Объект / работа', titleInp);
+
+      const addrInp = document.createElement('input');
+      addrInp.type = 'text';
+      addrInp.maxLength = 500;
+      addrInp.placeholder = 'Город, улица, дом';
+      addrInp.value = visit ? visit.address : '';
+      mkField('Адрес', addrInp);
+
+      // плановый выезд
+      const planInp = document.createElement('input');
+      planInp.type = 'datetime-local';
+      planInp.value = visit ? fieldTimeToInput(visit.planned_at) : '';
+      mkField('Плановый выезд', planInp);
+
+      // связанный заказ ремонта
+      const repairSel = document.createElement('select');
+      repairSel.innerHTML = '<option value="">не связан</option>';
+      try {
+        const list = await api('/api/repair/orders');
+        (list.orders || []).forEach((o) => {
+          const opt = document.createElement('option');
+          opt.value = o.id;
+          opt.textContent = `${o.number} · ${o.client_name}`;
+          repairSel.appendChild(opt);
+        });
+      } catch { /* нет прав на ремонт — поле остаётся пустым */ }
+      if (visit && visit.repair_order_id) repairSel.value = String(visit.repair_order_id);
+      mkField('Связанный ремонт', repairSel);
+
+      // статус (только для существующего выезда — новый создаётся «Запланирован»)
+      let stSel = null;
+      if (visit) {
+        stSel = document.createElement('select');
+        fieldStatusesCache.forEach((x) => {
+          const o = document.createElement('option');
+          o.value = x.code;
+          o.textContent = x.name;
+          stSel.appendChild(o);
+        });
+        stSel.value = visit.status;
+        mkField('Статус', stSel);
+      }
+
+      // результат
+      const resTa = document.createElement('textarea');
+      resTa.rows = 2;
+      resTa.maxLength = 5000;
+      resTa.placeholder = 'Что сделано по итогам выезда';
+      resTa.value = visit ? visit.result : '';
+      mkField('Результат', resTa);
+
+      // маршрут по адресу
+      if (visit && visit.address) {
+        const mapA = document.createElement('a');
+        mapA.className = 'btn btn--ghost';
+        mapA.textContent = '🗺 Маршрут в картах';
+        mapA.href = 'https://maps.google.com/?q=' + encodeURIComponent(visit.address);
+        mapA.target = '_blank';
+        mapA.rel = 'noopener noreferrer';
+        m.appendChild(mapA);
+      }
+
+      // --- действия ---
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+      actions.style.marginTop = '12px';
+      m.appendChild(actions);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'btn btn--primary';
+      saveBtn.textContent = 'Сохранить';
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn btn--danger';
+      delBtn.textContent = 'Удалить';
+      delBtn.hidden = !visit || !fieldRights.delete;
+      actions.append(saveBtn, delBtn);
+      if (visit && !fieldRights.update) {
+        saveBtn.disabled = true;
+        saveBtn.title = 'Нет прав на редактирование';
+      }
+
+      saveBtn.addEventListener('click', async () => {
+        const body = {
+          title: titleInp.value.trim(),
+          address: addrInp.value.trim(),
+          planned_at: planInp.value ? planInp.value.replace('T', ' ') : '',
+          engineer_id: engSel.value ? Number(engSel.value) : null,
+          repair_order_id: repairSel.value ? Number(repairSel.value) : null,
+          result: resTa.value,
+        };
+        if (stSel) body.status = stSel.value;
+        if (!visit) body.client_id = cliSel.value ? Number(cliSel.value) : null;
+        saveBtn.disabled = true;
+        try {
+          if (visit) {
+            await api('/api/field/visits/' + visit.id, { method: 'PATCH', body });
+            close();
+            toast('Выезд сохранён');
+            if (afterSave) afterSave();
+          } else {
+            if (!body.client_id) { toast('Выберите клиента', true); saveBtn.disabled = false; return; }
+            const created = await api('/api/field/visits', { method: 'POST', body });
+            close();
+            toast('Выезд ' + created.number + ' создан');
+            openFieldModal(created.id, afterSave);
+          }
+        } catch (e) {
+          toast(e.message, true);
+          saveBtn.disabled = false;
+        }
+      });
+
+      delBtn.addEventListener('click', async () => {
+        if (!visit || !window.confirm(`Удалить выезд ${visit.number}? Действие необратимо.`)) return;
+        try {
+          await api('/api/field/visits/' + visit.id, { method: 'DELETE' });
+          close();
+          toast('Выезд удалён');
+          if (afterSave) afterSave();
+        } catch (e) { toast(e.message, true); }
+      });
+
+      // --- быстрые статусы (следующие шаги маршрута) ---
+      if (visit && fieldRights.update) {
+        const nextRow = document.createElement('div');
+        nextRow.className = 'row-actions';
+        nextRow.style.marginTop = '10px';
+        const nextLbl = document.createElement('span');
+        nextLbl.className = 'empty-note';
+        nextLbl.textContent = 'Сменить статус:';
+        nextRow.appendChild(nextLbl);
+        (FIELD_NEXT[visit.status] || []).forEach((code) => {
+          const st = fieldStatusesCache.find((x) => x.code === code);
+          const b = document.createElement('button');
+          b.className = 'btn btn--ghost';
+          b.textContent = st ? st.name : code;
+          b.addEventListener('click', async () => {
+            try {
+              await api('/api/field/visits/' + visit.id, { method: 'PATCH', body: { status: code } });
+              close();
+              toast('Статус: ' + (st ? st.name : code));
+              openFieldModal(visit.id, afterSave);
+            } catch (e) { toast(e.message, true); }
+          });
+          nextRow.appendChild(b);
+        });
+        if ((FIELD_NEXT[visit.status] || []).length) m.appendChild(nextRow);
+      }
+
+      // --- таймлайн хода работ ---
+      if (visit) {
+        const tl = document.createElement('div');
+        tl.style.marginTop = '14px';
+        const tlTitle = document.createElement('div');
+        tlTitle.className = 'card__title';
+        tlTitle.textContent = 'Ход работ';
+        tl.appendChild(tlTitle);
+
+        const KIND_LABELS = { create: 'Выезд создан', status: 'Смена статуса', note: 'Заметка', work: 'Выполнено' };
+        const evWrap = document.createElement('div');
+        evWrap.className = 'repair-events';
+        if (!visit.events.length) {
+          evWrap.appendChild(noteEl('Записей пока нет.'));
+        }
+        visit.events.forEach((e) => {
+          const item = document.createElement('div');
+          item.className = 'repair-event';
+          const meta = document.createElement('div');
+          meta.className = 'repair-event__meta';
+          let what = KIND_LABELS[e.kind] || e.kind;
+          if (e.kind === 'status') {
+            what = `${e.from_status_name || e.from_status} → ${e.to_status_name || e.to_status}`;
+          }
+          meta.textContent = `${what} · ${e.user_name || '—'} · ${fieldPlanStr(e.created_at)}`;
+          if (e.lat != null && e.lng != null) {
+            const geoA = document.createElement('a');
+            geoA.textContent = `📍 ${Number(e.lat).toFixed(5)}, ${Number(e.lng).toFixed(5)}`;
+            geoA.href = `https://maps.google.com/?q=${e.lat},${e.lng}`;
+            geoA.target = '_blank';
+            geoA.rel = 'noopener noreferrer';
+            geoA.style.marginLeft = '8px';
+            meta.appendChild(geoA);
+          }
+          item.appendChild(meta);
+          if (e.text) item.appendChild(document.createTextNode(e.text));
+          evWrap.appendChild(item);
+        });
+        tl.appendChild(evWrap);
+
+        // добавление записи
+        if (fieldRights.update) {
+          const noteRow = document.createElement('div');
+          noteRow.className = 'row-actions';
+          const noteInp = document.createElement('input');
+          noteInp.type = 'text';
+          noteInp.className = 'toolbar__search';
+          noteInp.maxLength = 500;
+          noteInp.placeholder = 'Новая запись в ход работ…';
+          const noteBtn = document.createElement('button');
+          noteBtn.className = 'btn btn--ghost';
+          noteBtn.textContent = 'Добавить';
+          noteRow.append(noteInp, noteBtn);
+          noteBtn.addEventListener('click', async () => {
+            const text = noteInp.value.trim();
+            if (text.length < 2) { toast('Введите текст записи', true); return; }
+            try {
+              await api('/api/field/visits/' + visit.id + '/events', { method: 'POST', body: { text } });
+              close();
+              openFieldModal(visit.id, afterSave);
+            } catch (e) { toast(e.message, true); }
+          });
+          tl.appendChild(noteRow);
+        }
+        m.appendChild(tl);
+      }
+    });
+  }
+
   /* ======================================================================
      КАРКАС: вкладки, меню, вход
      ====================================================================== */
@@ -2872,6 +3334,7 @@
         case 'chat': renderChatTab(body); break;
         case 'finance': renderFinanceTab(body); break;
         case 'repair': renderRepairTab(body); break;
+        case 'field': renderFieldTab(body); break;
         case 'install': renderInstallTab(body); break;
         case 'catalog': renderCatalogTab(body); break;
         case 'users': renderUsersTab(body); break;

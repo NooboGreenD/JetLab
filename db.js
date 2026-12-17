@@ -910,10 +910,116 @@ async function migrateRepair() {
   invalidateRoles();
 }
 
+/* ---------- Итерация И2: выездные работы ---------- */
+const SQLITE_FIELD_DDL = `
+CREATE TABLE IF NOT EXISTS field_visits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  number TEXT NOT NULL UNIQUE,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  repair_order_id INTEGER REFERENCES repair_orders(id) ON DELETE SET NULL,
+  title TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  planned_at TEXT,
+  engineer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  result TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS field_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  visit_id INTEGER NOT NULL REFERENCES field_visits(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'note',
+  text TEXT NOT NULL DEFAULT '',
+  from_status TEXT,
+  to_status TEXT,
+  lat REAL,
+  lng REAL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_field_visits_status ON field_visits(status);
+CREATE INDEX IF NOT EXISTS idx_field_visits_engineer ON field_visits(engineer_id);
+CREATE INDEX IF NOT EXISTS idx_field_events_visit ON field_events(visit_id);
+`;
+
+const MYSQL_FIELD_DDL = `
+CREATE TABLE IF NOT EXISTS field_visits (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  number VARCHAR(16) NOT NULL,
+  client_id INT NOT NULL,
+  repair_order_id INT NULL,
+  title VARCHAR(300) NOT NULL DEFAULT '',
+  address VARCHAR(500) NOT NULL DEFAULT '',
+  planned_at DATETIME NULL,
+  engineer_id INT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'scheduled',
+  result TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  closed_at DATETIME NULL,
+  UNIQUE KEY uq_field_visits_number (number),
+  KEY idx_field_visits_status (status),
+  KEY idx_field_visits_engineer (engineer_id),
+  CONSTRAINT fk_field_visits_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE,
+  CONSTRAINT fk_field_visits_repair FOREIGN KEY (repair_order_id) REFERENCES repair_orders (id) ON DELETE SET NULL,
+  CONSTRAINT fk_field_visits_engineer FOREIGN KEY (engineer_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS field_events (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  visit_id INT NOT NULL,
+  user_id INT NULL,
+  kind VARCHAR(16) NOT NULL DEFAULT 'note',
+  text TEXT NOT NULL,
+  from_status VARCHAR(32) NULL,
+  to_status VARCHAR(32) NULL,
+  lat DOUBLE NULL,
+  lng DOUBLE NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_field_events_visit (visit_id),
+  CONSTRAINT fk_field_events_visit FOREIGN KEY (visit_id) REFERENCES field_visits (id) ON DELETE CASCADE,
+  CONSTRAINT fk_field_events_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+`;
+
+// Какие роли получают права на выезды поверх уже засеянных (v2/v3)
+const FIELD_ROLE_PERMS = {
+  manager: ['field.view', 'field.create', 'field.update'],
+  service_head: ['field.view', 'field.create', 'field.update'],
+  sales_manager: ['field.view', 'field.create'],
+  service_manager: ['field.view', 'field.create', 'field.update'],
+  service_engineer: ['field.view', 'field.create', 'field.update'],
+  field_engineer: ['field.view', 'field.create', 'field.update'],
+  accountant: ['field.view'],
+  supply: ['field.view'],
+  storekeeper: ['field.view'],
+};
+
+async function migrateField() {
+  await backend.exec(driver === 'mysql' ? MYSQL_FIELD_DDL : SQLITE_FIELD_DDL);
+
+  // расширение прав существующих ролей (идемпотентно: добавляем только недостающие)
+  for (const [roleCode, perms] of Object.entries(FIELD_ROLE_PERMS)) {
+    const role = await db.prepare('SELECT permissions FROM roles WHERE code = ?').get(roleCode);
+    if (!role) continue;
+    let list;
+    try { list = JSON.parse(role.permissions); } catch { list = []; }
+    if (!Array.isArray(list) || list.includes('*')) continue;
+    const add = perms.filter((p) => !list.includes(p));
+    if (add.length) {
+      await db.prepare('UPDATE roles SET permissions = ? WHERE code = ?')
+        .run(JSON.stringify([...list, ...add]), roleCode);
+    }
+  }
+  invalidateRoles();
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
   { v: 3, name: 'repair_service_center', up: migrateRepair },
+  { v: 4, name: 'field_visits', up: migrateField },
 ];
 
 async function runMigrations() {
