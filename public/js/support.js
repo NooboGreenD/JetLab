@@ -94,6 +94,17 @@
     '<div class="chat-panel__foot">Чат работает и без регистрации — но письма-уведомления уходят только клиентам с аккаунтом.</div>';
   document.body.appendChild(panel);
 
+  // живое уведомление для онлайн-клиента: ответ поддержки приходит, пока
+  // страница открыта (панель может быть свёрнута) — карточка слева внизу
+  const notice = document.createElement('div');
+  notice.className = 'site-notice';
+  notice.hidden = true;
+  notice.innerHTML =
+    '<button type="button" class="site-notice__close" aria-label="Скрыть уведомление">✕</button>' +
+    '<b class="site-notice__title">Поддержка ответила</b>' +
+    '<p class="site-notice__text"></p>';
+  document.body.appendChild(notice);
+
   const metaForm = $('.chat-meta', panel);
   const msgsBox = $('.chat-msgs', panel);
   const replyForm = $('.chat-reply', panel);
@@ -135,6 +146,7 @@
       const res = await api('/api/support/thread');
       threadId = res.thread.id;
       updateFabBadge(res.messages || []);
+      notifyIfNew(res.messages || []);
     } catch { /* тихо: сеть/401 — следующий тик */ }
   }
   /** Таймер фонового опроса: нужен только когда есть тема и панель свёрнута. */
@@ -148,6 +160,48 @@
       badgeTimer = null;
     }
   }
+
+  const LS_NOTIFIED = 'jetlab_support_notified'; // уже показанные уведомления { [threadId]: id }
+  let noticeTimer = null;
+
+  function readNotified(tid) {
+    try { return Number(JSON.parse(localStorage.getItem(LS_NOTIFIED) || '{}')[tid] || 0); } catch { return 0; }
+  }
+  function writeNotified(tid, id) {
+    try {
+      const m = JSON.parse(localStorage.getItem(LS_NOTIFIED) || '{}');
+      m[tid] = id;
+      localStorage.setItem(LS_NOTIFIED, JSON.stringify(m));
+    } catch { /* ignore */ }
+  }
+  function hideNotice() {
+    notice.hidden = true;
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
+  }
+  /** Показать уведомление о новом ответе (только при свёрнутой панели, один раз). */
+  function notifyIfNew(msgs) {
+    if (!panel.hidden || !threadId) return;
+    const seen = readSeen(threadId);
+    const notified = readNotified(threadId);
+    const fresh = (msgs || []).filter((m) => {
+      const id = Number(m.id) || 0;
+      return id > seen && id > notified && m.author !== 'visitor';
+    });
+    if (!fresh.length) return;
+    const ids = fresh.map((m) => Number(m.id) || 0);
+    writeNotified(threadId, Math.max(...ids));
+    const last = fresh[fresh.length - 1];
+    notice.querySelector('.site-notice__text').textContent =
+      (last.author === 'auto' ? 'Автоответчик: ' : '') + String(last.text || '').slice(0, 160);
+    notice.hidden = false;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(hideNotice, 10000); // сама скрывается через 10 с
+  }
+  notice.addEventListener('click', (e) => {
+    if (e.target.closest('.site-notice__close')) { hideNotice(); return; }
+    hideNotice();
+    setOpen(true); // открыть чат (просмотр сбрасывает счётчики)
+  });
 
   let hideTimer = null;
   function setOpen(v) {
