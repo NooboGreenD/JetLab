@@ -905,6 +905,7 @@ ul { list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .marquee__track, .hero__streaks, .hero__scroll span { animation: none; }
+  .chat-panel, .chat-panel.is-collapsing { animation: none; }
   .reveal { opacity: 1; transform: none; transition: none; }
 }
 
@@ -972,10 +973,11 @@ ul { list-style: none; }
 /* --- виджет чата --- */
 .chat-fab {
   position: fixed; right: 20px; bottom: 20px; z-index: 900;
-  display: flex; align-items: center; gap: 9px;
-  border: 0; cursor: pointer; border-radius: 999px;
+  width: 56px; height: 56px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; cursor: pointer; border-radius: 50%;
   background: var(--ink); color: var(--bg);
-  padding: 14px 20px; font-size: 15px; font-weight: 700;
+  font-size: 24px; line-height: 1;
   box-shadow: 0 12px 30px rgba(0,0,0,.28);
   transition: transform .15s ease, background .15s ease;
 }
@@ -987,6 +989,20 @@ ul { list-style: none; }
   background: var(--bg); border: 1px solid var(--line);
   border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,.3);
   display: flex; flex-direction: column; overflow: hidden;
+  transform-origin: bottom right;
+  animation: chat-panel-in .18s cubic-bezier(.2, .9, .3, 1.15);
+}
+@keyframes chat-panel-in {
+  from { opacity: 0; transform: translateY(14px) scale(.92); }
+  to { opacity: 1; transform: none; }
+}
+.chat-panel.is-collapsing {
+  animation: chat-panel-out .16s ease-in forwards;
+  pointer-events: none;
+}
+@keyframes chat-panel-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(10px) scale(.94); }
 }
 .chat-panel__head {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -1036,8 +1052,7 @@ ul { list-style: none; }
   border-top: 1px solid var(--line); background: var(--bg);
 }
 @media (max-width: 560px) {
-  .chat-fab__label { display: none; }
-  .chat-fab { padding: 15px; border-radius: 50%; }
+  .chat-fab { width: 52px; height: 52px; font-size: 22px; right: 14px; bottom: 14px; }
   .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 90px); }
   .site-form__row { grid-template-columns: 1fr; }
 }
