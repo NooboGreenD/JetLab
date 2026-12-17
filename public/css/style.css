@@ -1060,3 +1060,22 @@ ul { list-style: none; }
   .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 90px); }
   .site-form__row { grid-template-columns: 1fr; }
 }
+
+/* --- профиль: список обращений клиента --- */
+.site-account__threads { margin-top: 18px; text-align: left; }
+.site-account__threads-title { font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+.site-account__threads-list { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; }
+.site-thread-row {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); background: var(--bg-alt);
+  border-radius: 10px; padding: 9px 12px; font-size: 13.5px; color: var(--text);
+}
+.site-thread-row:hover { border-color: var(--ink); }
+.site-thread-row__top { display: flex; align-items: center; gap: 8px; }
+.site-thread-row__date { margin-left: auto; color: var(--muted); font-size: 12px; }
+.site-thread-row__status {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  background: #e8f6ee; color: #157347;
+}
+.site-thread-row__status.is-closed { background: #ececf1; color: var(--muted); }
+.site-thread-row__last { display: block; color: var(--muted); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

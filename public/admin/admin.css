@@ -1419,3 +1419,7 @@ html[data-theme='light'] .pill--kind-video { color: #c026d3; }
 .roles-chip-del:hover { border-color: #ef4444; color: #ef4444; }
 
 .muted { color: var(--muted); }
+
+/* пользователи сайта: ячейка действий */
+.table__actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.table__actions .btn { padding: 5px 9px; font-size: 12.5px; }

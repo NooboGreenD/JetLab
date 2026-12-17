@@ -786,10 +786,30 @@ async function main() {
     check('вторая регистрация для входа без подтверждения', r.status === 200 && !!r.data.confirm_url, String(r.status));
     r = await req('POST', '/api/site/login', { body: { email: 'unconf@example.com', password: 'secret123' } });
     check('вход без подтверждения → 403', r.status === 403, String(r.status));
+    // обращения клиента: тема привязывается к аккаунту через X-Site-Token
+    r = await req('POST', '/api/support/start', { headers: { 'X-Site-Token': SITE_TOK }, body: { text: 'Нужна диагностика МФУ' } });
+    check('тема клиента привязана к аккаунту (linked)',
+      r.status === 200 && r.data.thread && r.data.thread.linked === true,
+      JSON.stringify(r.data).slice(0, 200));
+    const MYT = r.data && r.data.thread && r.data.thread.id;
+    r = await req('GET', '/api/site/threads', { token: SITE_TOK });
+    check('список обращений клиента (для профиля)',
+      r.status === 200 && (r.data.threads || []).some((t) => t.id === MYT
+        && Number(t.messages_count) >= 2 && !!t.last_text),
+      JSON.stringify(r.data).slice(0, 240));
+    r = await req('GET', '/api/site/threads/' + MYT, { token: SITE_TOK });
+    check('обращение открывается владельцу (visitor_token + сообщения)',
+      r.status === 200 && !!r.data.visitor_token && (r.data.messages || []).length >= 2,
+      JSON.stringify(r.data).slice(0, 200));
+    r = await req('GET', '/api/site/threads/99999', { token: SITE_TOK });
+    check('несуществующее обращение → 404', r.status === 404, String(r.status));
+
     r = await req('POST', '/api/site/logout', { token: SITE_TOK });
     check('выход клиента', r.status === 200, String(r.status));
     r = await req('GET', '/api/site/me', { token: SITE_TOK });
     check('сессия клиента отозвана → 401', r.status === 401, String(r.status));
+    r = await req('GET', '/api/site/threads', { token: SITE_TOK });
+    check('список обращений без сессии → 401', r.status === 401, String(r.status));
 
     console.log('\n== Чат поддержки на сайте ==');
     r = await req('POST', '/api/support/start', { body: { text: 'Не включается принтер', name: 'Гость Чата', email: 'guest@example.com' } });
@@ -906,6 +926,35 @@ async function main() {
     check('удаление своей роли', r.status === 200, String(r.status));
     r = await req('DELETE', '/api/crm/roles/test_role', { token: AT2 });
     check('удалённая роль → 404', r.status === 404, String(r.status));
+
+    console.log('\n== Пользователи сайта (администрирование) ==');
+    r = await req('GET', '/api/admin/site-users', { token: AT2 });
+    check('список: подтверждённый и неподтверждённый клиенты',
+      r.status === 200
+      && (r.data.users || []).some((u) => u.email === 'site-client@example.com' && u.confirmed_at)
+      && (r.data.users || []).some((u) => u.email === 'unconf@example.com' && !u.confirmed_at),
+      JSON.stringify(r.data).slice(0, 240));
+    const unconfU = (r.data.users || []).find((u) => u.email === 'unconf@example.com');
+    r = await req('GET', '/api/admin/site-users', { token: MT });
+    check('менеджер видит список (support.view)', r.status === 200, String(r.status));
+    r = await req('POST', '/api/admin/site-users/' + unconfU.id + '/resend-confirm', { token: AT2 });
+    check('повторное письмо подтверждения (SMTP очищен → sent:false + ссылка)',
+      r.status === 200 && r.data.sent === false && /confirm=/.test(r.data.confirm_url || ''),
+      JSON.stringify(r.data).slice(0, 220));
+    r = await req('POST', '/api/admin/site-users/' + unconfU.id + '/confirm', { token: AT2 });
+    check('ручное подтверждение почты админом', r.status === 200, String(r.status));
+    r = await req('POST', '/api/admin/site-users/' + unconfU.id + '/confirm', { token: AT2 });
+    check('повторное подтверждение → 400', r.status === 400, String(r.status));
+    r = await req('DELETE', '/api/admin/site-users/' + unconfU.id, { token: MT });
+    check('менеджер не удаляет пользователей сайта → 403', r.status === 403, String(r.status));
+    r = await req('DELETE', '/api/admin/site-users/99999', { token: AT2 });
+    check('несуществующий пользователь → 404', r.status === 404, String(r.status));
+    r = await req('DELETE', '/api/admin/site-users/' + unconfU.id, { token: AT2 });
+    check('удаление аккаунта сайта (темы остаются)', r.status === 200, String(r.status));
+    r = await req('GET', '/api/admin/site-users', { token: AT2 });
+    check('удалённый пользователь исчез из списка',
+      r.status === 200 && !(r.data.users || []).some((u) => u.id === unconfU.id),
+      JSON.stringify(r.data).slice(0, 200));
 
     console.log('\n== Защита: лимиты и заголовки ==');
     const attempts = [];

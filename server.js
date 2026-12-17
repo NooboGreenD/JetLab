@@ -515,6 +515,86 @@ app.get('/api/site/me', ah(siteAuth), ah(async (req, res) => {
   res.json(siteUserPub(req.siteUser));
 }));
 
+/* ---------- обращения клиента (для профиля на сайте) ---------- */
+app.get('/api/site/threads', ah(siteAuth), ah(async (req, res) => {
+  const rows = await db.prepare(`
+    SELECT t.id, t.status, t.created_at, t.updated_at,
+      (SELECT text FROM support_messages m WHERE m.thread_id = t.id ORDER BY m.id DESC LIMIT 1) AS last_text,
+      (SELECT COUNT(*) FROM support_messages m WHERE m.thread_id = t.id) AS messages_count
+    FROM support_threads t WHERE t.site_user_id = ?
+    ORDER BY t.updated_at DESC`).all(req.siteUser.id);
+  res.json({ threads: rows });
+}));
+
+app.get('/api/site/threads/:id', ah(siteAuth), ah(async (req, res) => {
+  const t = await db.prepare('SELECT * FROM support_threads WHERE id = ? AND site_user_id = ?')
+    .get(req.params.id, req.siteUser.id);
+  if (!t) return res.status(404).json({ error: 'Обращение не найдено' });
+  const messages = await db.prepare(`
+    SELECT m.id, m.author, m.text, m.created_at, u.full_name, u.username
+    FROM support_messages m LEFT JOIN users u ON u.id = m.user_id
+    WHERE m.thread_id = ? ORDER BY m.id ASC`).all(t.id);
+  res.json({
+    thread: {
+      id: t.id, status: t.status, name: t.name, email: t.email,
+      created_at: t.created_at, updated_at: t.updated_at,
+    },
+    messages: messages.map((m) => ({
+      id: m.id, author: m.author, text: m.text, created_at: m.created_at,
+      user_name: m.author === 'staff' ? (m.full_name || m.username || 'Оператор')
+        : m.author === 'auto' ? 'Автоответчик' : '',
+    })),
+    // токен темы — только владельцу (подтверждено аккаунтом сайта)
+    visitor_token: t.visitor_token,
+  });
+}));
+
+/* ---------- пользователи сайта (администрирование) ---------- */
+app.get('/api/admin/site-users', ah(requireAuth), requirePerm('support', 'view'), ah(async (req, res) => {
+  const rows = await db.prepare(`
+    SELECT su.id, su.email, su.name, su.phone, su.confirmed_at, su.last_seen_at, su.created_at,
+      (SELECT COUNT(*) FROM support_threads t WHERE t.site_user_id = su.id) AS threads_count
+    FROM site_users su ORDER BY su.created_at DESC, su.id DESC`).all();
+  res.json({ users: rows });
+}));
+
+app.post('/api/admin/site-users/:id/confirm', ah(requireAuth), requirePerm('support', 'reply'), ah(async (req, res) => {
+  const u = await db.prepare('SELECT * FROM site_users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (u.confirmed_at) return res.status(400).json({ error: 'Почта уже подтверждена' });
+  await db.prepare('UPDATE site_users SET confirmed_at = ?, confirm_hash = NULL, confirm_expires = NULL WHERE id = ?')
+    .run(Date.now(), u.id);
+  await audit(req.user.id, 'site_user.confirm', 'site_user', u.id, u.email);
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/site-users/:id/resend-confirm', ah(requireAuth), requirePerm('support', 'reply'), ah(async (req, res) => {
+  const u = await db.prepare('SELECT * FROM site_users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (u.confirmed_at) return res.status(400).json({ error: 'Почта уже подтверждена' });
+  const confirm = siteTokenNew();
+  await db.prepare('UPDATE site_users SET confirm_hash = ?, confirm_expires = ? WHERE id = ?')
+    .run(sha256hex(confirm), Date.now() + 24 * 60 * 60 * 1000, u.id);
+  const url = absUrl(req, '/?confirm=' + encodeURIComponent(confirm));
+  const sent = await sendMail({
+    to: u.email,
+    subject: 'Подтверждение аккаунта — JetLab',
+    html: `<p>Подтвердите аккаунт: <a href="${url}">${url}</a></p>`,
+    text: `Подтвердите аккаунт: ${url}`,
+  });
+  await audit(req.user.id, 'site_user.resend_confirm', 'site_user', u.id, u.email);
+  // confirm_url отдаём администратору — можно передать ссылку вручную
+  res.json({ ok: true, sent: sent.ok, confirm_url: url });
+}));
+
+app.delete('/api/admin/site-users/:id', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const u = await db.prepare('SELECT * FROM site_users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: 'Пользователь не найден' });
+  await db.prepare('DELETE FROM site_users WHERE id = ?').run(u.id); // темы остаются (site_user_id → NULL)
+  await audit(req.user.id, 'site_user.delete', 'site_user', u.id, u.email);
+  res.json({ ok: true });
+}));
+
 /* ---------- почтовый клиент: журнал и исходящие ---------- */
 const MAIL_FROM_LIST = ['no-reply@ijetlab.ru', 'support@ijetlab.ru', 'service@ijetlab.ru', 'info@ijetlab.ru'];
 

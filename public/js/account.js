@@ -173,18 +173,59 @@
       (user.confirmed ? '<span class="site-account__badge">Почта подтверждена</span>'
         : '<span class="site-account__badge is-warn">Почта не подтверждена</span>') +
       '<div class="site-account__actions">' +
-      '<button type="button" class="btn btn--primary" data-support>Мои обращения (чат)</button>' +
       '<button type="button" class="btn" data-logout>Выйти</button>' +
-      '</div></div>';
-    body.querySelector('[data-support]').addEventListener('click', () => {
-      closeModal();
-      if (window.jetlabSupport) window.jetlabSupport.open();
-    });
+      '</div></div>' +
+      '<div class="site-account__threads">' +
+      '<div class="site-account__threads-title">Мои обращения</div>' +
+      '<div class="site-account__threads-list" data-threads><p class="site-form__hint">Загрузка…</p></div>' +
+      '</div>';
     body.querySelector('[data-logout]').addEventListener('click', async () => {
       try { await api('/api/site/logout', { method: 'POST' }); } catch { /* ignore */ }
       clearSession();
       closeModal();
       toast('Вы вышли из аккаунта');
+    });
+    loadMyThreads(body.querySelector('[data-threads]'));
+  }
+
+  /** Список обращений клиента; клик — открыть переписку в виджете чата. */
+  async function loadMyThreads(box) {
+    if (!box) return;
+    let rows = [];
+    try {
+      const res = await api('/api/site/threads');
+      rows = res.threads || [];
+    } catch (e) {
+      box.innerHTML = '<p class="site-form__hint">Не удалось загрузить обращения: ' + escapeHtml(e.message) + '</p>';
+      return;
+    }
+    if (!rows.length) {
+      box.innerHTML = '<p class="site-form__hint">Обращений пока нет — напишите в чат, и они появятся здесь.</p>';
+      return;
+    }
+    box.innerHTML = '';
+    rows.forEach((t) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'site-thread-row';
+      const when = t.updated_at ? String(t.updated_at).slice(0, 16).replace('T', ' ') : '';
+      row.innerHTML =
+        '<span class="site-thread-row__top">' +
+        '<b>№' + escapeHtml(String(t.id)) + '</b>' +
+        (t.status === 'closed'
+          ? '<span class="site-thread-row__status is-closed">Закрыто</span>'
+          : '<span class="site-thread-row__status">Открыто</span>') +
+        '<span class="site-thread-row__date">' + escapeHtml(when) + '</span></span>' +
+        '<span class="site-thread-row__last">' + escapeHtml(t.last_text || '…') + '</span>';
+      row.addEventListener('click', () => {
+        closeModal();
+        if (window.jetlabSupport && window.jetlabSupport.openThread) {
+          window.jetlabSupport.openThread(t.id);
+        } else if (window.jetlabSupport) {
+          window.jetlabSupport.open();
+        }
+      });
+      box.appendChild(row);
     });
   }
 

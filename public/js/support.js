@@ -38,7 +38,8 @@
 
   async function api(path, opts = {}) {
     const headers = Object.assign({}, opts.headers || {});
-    if (token) headers.Authorization = 'Bearer ' + token;
+    // сервер читает токен посетителя из X-Visitor-Token (не из Authorization)
+    if (token) headers['X-Visitor-Token'] = token;
     // токен аккаунта клиента — тема привязывается к аккаунту (для офлайн-писем)
     try {
       const sess = JSON.parse(localStorage.getItem('jetlab_site_session') || 'null');
@@ -50,7 +51,11 @@
     }
     const res = await fetch(path, Object.assign({}, opts, { headers }));
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Ошибка запроса');
+    if (!res.ok) {
+      const err = new Error(data.error || 'Ошибка запроса');
+      err.status = res.status;
+      throw err;
+    }
     return data;
   }
 
@@ -117,7 +122,31 @@
   fab.addEventListener('click', () => setOpen(panel.hidden));
   closeBtn.addEventListener('click', () => setOpen(false));
 
-  window.jetlabSupport = { open: () => setOpen(true), close: () => setOpen(false) };
+  /** Открыть конкретное обращение (из «Мои обращения» в профиле): токен темы
+      выдаётся серверу только владельцу по аккаунту (X-Site-Token). */
+  async function openThread(id) {
+    try {
+      let stok = '';
+      try {
+        const sess = JSON.parse(localStorage.getItem('jetlab_site_session') || 'null');
+        stok = (sess && sess.token) || '';
+      } catch { /* ignore */ }
+      const res = await fetch('/api/site/threads/' + id, {
+        headers: stok ? { 'X-Site-Token': stok } : {},
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Не удалось открыть обращение');
+      token = data.visitor_token;
+      threadId = data.thread.id;
+      currentName = data.thread.name || '';
+      try { localStorage.setItem(LS_TOKEN, token); } catch { /* ignore */ }
+      setOpen(true);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  window.jetlabSupport = { open: () => setOpen(true), close: () => setOpen(false), openThread };
 
   // ссылка из письма-ответа поддержки (/?thread=N) — открываем чат
   try {
@@ -134,9 +163,15 @@
         currentName = res.thread.name || '';
         render(res.messages || []);
         return;
-      } catch {
-        token = null;
-        try { localStorage.removeItem(LS_TOKEN); } catch { /* ignore */ }
+      } catch (e) {
+        // валидность токена решают только 400/404 — сбой сети не должен обнулять чат
+        if (e.status !== 400 && e.status !== 404) {
+          toast('Не удалось загрузить переписку — попробуйте позже', true);
+          if (threadId) { refresh().catch(() => {}); return; }
+        } else {
+          token = null;
+          try { localStorage.removeItem(LS_TOKEN); } catch { /* ignore */ }
+        }
       }
     }
     metaForm.hidden = false;
