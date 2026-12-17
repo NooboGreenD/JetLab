@@ -126,6 +126,8 @@ async function testMainPage() {
     /color-scheme:\s*light/.test(siteCss) && /--bg:\s*#ffffff/.test(siteCss)
     && !/--bg:\s*#070707/.test(siteCss));
   check('логотип: серая полоса стала чёрной', /--gray:\s*#101013/.test(siteCss));
+  check('чат скрыт по [hidden]: display:none !important (панель не видна при открытии)',
+    /\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(siteCss));
   check('шапка: обводка + закругление, при скролле без тёмного фона',
     /\.header__inner \{[^}]*border: 1px solid var\(--line\)/.test(siteCss)
     && /\.header__inner \{[^}]*border-radius: var\(--radius\)/.test(siteCss)
