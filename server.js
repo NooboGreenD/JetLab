@@ -13,6 +13,7 @@ const crmRouter = require('./crm-api');
 const financeRouter = require('./finance-api');
 const installRouter = require('./install-api');
 const repairRouter = require('./repair-api');
+const fieldRouter = require('./field-api');
 const chatRouter = require('./chat-api');
 const { requirePerm } = require('./permissions');
 
@@ -278,6 +279,7 @@ app.use('/api/crm', ah(requireAuth), crmRouter);
 app.use('/api/finance', ah(requireAuth), financeRouter);
 app.use('/api/install', ah(requireAuth), installRouter);
 app.use('/api/repair', ah(requireAuth), repairRouter);
+app.use('/api/field', ah(requireAuth), fieldRouter);
 
 /* ---------- внутренний чат сотрудников ---------- */
 app.use('/api/chat', ah(requireAuth), chatRouter);

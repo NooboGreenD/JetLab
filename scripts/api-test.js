@@ -358,7 +358,7 @@ async function main() {
     r = await req('GET', '/api/crm/roles', { token: AT2 });
     check('справочник ролей: 13 ролей', r.status === 200 && r.data.roles.length === 13,
       `got ${r.data.roles && r.data.roles.length}`);
-    check('матрица прав: 12 модулей', r.status === 200 && r.data.matrix.length === 12,
+    check('матрица прав: 13 модулей', r.status === 200 && r.data.matrix.length === 13,
       `got ${r.data.matrix && r.data.matrix.length}`);
     r = await req('GET', '/api/crm/users', { token: AT2 });
     check('миграция старой БД: данные сохранены, CHECK снят',
@@ -521,6 +521,125 @@ async function main() {
       r.data.some((a) => a.action === 'repair.create')
       && r.data.some((a) => a.action === 'repair.status')
       && r.data.some((a) => a.action === 'repair.status.create'));
+
+    console.log('\n== Выездные работы (И2) ==');
+    r = await req('GET', '/api/field/visits', { token: MT });
+    check('список выездов: 5 статусов и права менеджера',
+      r.status === 200 && r.data.statuses.length === 5 && r.data.rights.create === true,
+      `st=${r.data.statuses && r.data.statuses.length}`);
+    check('статусы — маршрут из ТЗ',
+      r.status === 200
+      && r.data.statuses.map((x) => x.code).join(',') === 'scheduled,on_way,on_site,done,cancelled',
+      r.status === 200 ? r.data.statuses.map((x) => x.code).join(',') : String(r.status));
+
+    r = await req('POST', '/api/field/visits', { token: MT, body: {
+      client_id: CID, title: 'Обследование офиса', address: 'Псков, ул. Ленина, 5',
+      planned_at: '2026-12-01 10:00',
+    } });
+    check('создание выезда: номер В-0001 и статус scheduled',
+      r.status === 200 && r.data.number === 'В-0001' && r.data.status === 'scheduled'
+      && r.data.status_name === 'Запланирован',
+      JSON.stringify(r.data && r.data.number ? r.data.number + '/' + r.data.status : r.data));
+    check('событие «создан» в таймлайне',
+      r.data.events.length >= 1 && r.data.events[0].kind === 'create');
+    const FVID = r.data.id;
+
+    r = await req('POST', '/api/field/visits', { token: MT, body: { title: 'Без клиента' } });
+    check('выезд без клиента → 400', r.status === 400);
+    r = await req('POST', '/api/field/visits', { token: MT, body: { client_id: CID, status: 'alien' } });
+    check('выезд с неизвестным статусом → 400', r.status === 400);
+    r = await req('POST', '/api/field/visits', { token: MT, body: { client_id: CID, planned_at: '30.12.2026' } });
+    check('некорректный плановый срок → 400', r.status === 400);
+
+    r = await req('GET', '/api/field/visits/' + FVID, { token: MT });
+    check('карточка: клиент, адрес, права на правку',
+      r.status === 200 && r.data.client_name && r.data.address.includes('Ленина')
+      && r.data.rights.update === true,
+      JSON.stringify(r.data && r.data.error ? r.data.error : {}));
+
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT,
+      body: { title: 'Обследование офиса, 2 этаж', result: 'Осмотрели, согласовали монтаж' } });
+    check('правка объекта и результата',
+      r.status === 200 && r.data.title.includes('2 этаж') && r.data.result.includes('согласовали'));
+
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT,
+      body: { status: 'on_way', lat: 57.8, lng: 28.3 } });
+    check('статус «В пути» + гео-метка',
+      r.status === 200 && r.data.status === 'on_way' && r.data.closed_at === null,
+      JSON.stringify(r.data && r.data.error ? r.data.error : r.data.status));
+    const geoEv = (r.data.events || []).find((e) => e.kind === 'status' && e.to_status === 'on_way');
+    check('событие статуса с координатами',
+      !!geoEv && geoEv.lat === 57.8 && geoEv.lng === 28.3,
+      JSON.stringify(geoEv ? { lat: geoEv.lat, lng: geoEv.lng } : null));
+
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT, body: { status: 'on_site' } });
+    check('статус «На месте»', r.status === 200 && r.data.status === 'on_site');
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT, body: { status: 'alien' } });
+    check('неизвестный статус → 400', r.status === 400);
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT, body: { lat: 57 } });
+    check('гео без пары координат → 400', r.status === 400, String(r.status));
+
+    r = await req('POST', '/api/field/visits/' + FVID + '/events', { token: MT,
+      body: { kind: 'work', text: 'Камеры размечены', lat: 57.801, lng: 28.31 } });
+    check('запись хода работ с гео',
+      r.status === 200 && r.data.kind === 'work' && r.data.lat === 57.801);
+    r = await req('POST', '/api/field/visits/' + FVID + '/events', { token: MT, body: { text: '' } });
+    check('пустая запись → 400', r.status === 400);
+
+    // роль field_engineer: view/create/update, без delete
+    r = await req('POST', '/api/crm/users', { token: AT2,
+      body: { username: 'fieldeng1', password: 'pass12345', role: 'field_engineer', full_name: 'Выездной Инженер' } });
+    check('создан выездной инженер', r.status === 200, String(r.status));
+    const FENGID = r.data && r.data.id;
+    r = await req('POST', '/api/auth/login', { body: { username: 'fieldeng1', password: 'pass12345' } });
+    const FT = r.data.token;
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: AT2, body: { engineer_id: FENGID } });
+    check('выезд назначен инженеру',
+      r.status === 200 && r.data.engineer_id === FENGID && !!r.data.engineer_name,
+      JSON.stringify(r.data && r.data.engineer_name));
+
+    r = await req('GET', '/api/field/visits?mine=1', { token: FT });
+    check('инженер видит только свой выезд (mine=1)',
+      r.status === 200 && r.data.visits.length === 1 && r.data.visits[0].id === FVID,
+      `n=${r.data.visits && r.data.visits.length}`);
+    r = await req('GET', '/api/field/visits?mine=1', { token: MT });
+    check('менеджер (не назначен) в «мои» не видит',
+      r.status === 200 && r.data.visits.length === 0,
+      `n=${r.data.visits && r.data.visits.length}`);
+
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: FT, body: { result: 'Работы выполнены' } });
+    check('инженер правит результат (update)', r.status === 200 && r.data.result === 'Работы выполнены');
+    r = await req('DELETE', '/api/field/visits/' + FVID, { token: FT });
+    check('инженер не удаляет выезд → 403', r.status === 403);
+
+    // завершение и запрет возврата в работу
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT, body: { status: 'done' } });
+    check('статус «Выполнен» закрывает выезд',
+      r.status === 200 && r.data.status === 'done' && !!r.data.closed_at,
+      JSON.stringify(r.data && r.data.closed_at !== undefined ? r.data.closed_at : r.data));
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: MT, body: { status: 'scheduled' } });
+    check('завершённый выезд не вернуть → 400', r.status === 400, String(r.status));
+    r = await req('PATCH', '/api/field/visits/' + FVID, { token: FT, body: { result: 'правка после done' } });
+    check('после done результат всё ещё правится', r.status === 200 && r.data.result === 'правка после done');
+
+    r = await req('DELETE', '/api/crm/users/' + FENGID, { token: AT2 });
+    check('выездной инженер удалён (выезд остаётся)', r.status === 200);
+    r = await req('GET', '/api/field/visits/' + FVID, { token: AT2 });
+    check('после удаления инженера выезд на месте, инженер снят',
+      r.status === 200 && r.data.engineer_id === null);
+
+    r = await req('DELETE', '/api/field/visits/' + FVID, { token: MT });
+    check('менеджер не удаляет выезд → 403', r.status === 403);
+    r = await req('DELETE', '/api/field/visits/' + FVID, { token: AT2 });
+    check('админ удаляет выезд (каскад событий)', r.status === 200);
+    r = await req('GET', '/api/field/visits/' + FVID, { token: AT2 });
+    check('удалённый выезд → 404', r.status === 404);
+
+    r = await req('GET', '/api/crm/audit', { token: AT2 });
+    check('аудит: field.create, field.status, field.delete',
+      r.data.some((a) => a.action === 'field.create')
+      && r.data.some((a) => a.action === 'field.status')
+      && r.data.some((a) => a.action === 'field.delete'));
 
     console.log('\n== Защита: лимиты и заголовки ==');
     const attempts = [];

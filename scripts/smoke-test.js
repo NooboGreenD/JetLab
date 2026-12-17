@@ -203,6 +203,37 @@ async function testAdmin() {
     '/api/crm/deals': { body: FIX.deals },
     '/api/crm/activities': { body: FIX.activities },
     '/api/crm/users': { body: FIX.users },
+    // порядок ключей важен: '/api/field/visits/1' должен матчиться раньше '/api/field/visits'
+    '/api/field/visits/1': { body: {
+      id: 1, number: 'В-0001', client_id: 1, client_name: 'Тест Клиент', client_phone: '',
+      repair_order_id: null, repair_number: null, title: 'Обследование офиса',
+      address: 'Псков, ул. Ленина, 5', planned_at: '2026-12-01 10:00',
+      engineer_id: 2, engineer_name: 'Менеджер', status: 'scheduled',
+      status_name: 'Запланирован', status_color: '#3b82f6', result: '',
+      created_at: '2026-11-30 10:00:00', updated_at: '2026-11-30 10:00:00', closed_at: null,
+      rights: { create: true, update: true, delete: false },
+      events: [{ id: 1, kind: 'create', text: '', user_name: 'Администратор',
+        created_at: '2026-11-30 10:00:00', lat: null, lng: null }],
+    } },
+    '/api/field/visits': { body: {
+      visits: [{
+        id: 1, number: 'В-0001', client_id: 1, client_name: 'Тест Клиент', client_phone: '',
+        repair_order_id: null, repair_number: null, title: 'Обследование офиса',
+        address: 'Псков, ул. Ленина, 5', planned_at: '2026-12-01 10:00',
+        engineer_id: 2, engineer_name: 'Менеджер', status: 'scheduled',
+        status_name: 'Запланирован', status_color: '#3b82f6', result: '',
+        created_at: '2026-11-30 10:00:00', updated_at: '2026-11-30 10:00:00', closed_at: null,
+      }],
+      statuses: [
+        { code: 'scheduled', name: 'Запланирован', color: '#3b82f6' },
+        { code: 'on_way', name: 'В пути', color: '#f59e0b' },
+        { code: 'on_site', name: 'На месте', color: '#a855f7' },
+        { code: 'done', name: 'Выполнен', color: '#3ddc84' },
+        { code: 'cancelled', name: 'Отменён', color: '#8a8a92' },
+      ],
+      engineers: [{ id: 2, username: 'manager', full_name: 'Менеджер' }],
+      rights: { create: true, update: true, delete: false },
+    } },
     '/api/repair/orders': { body: {
       orders: [{
         id: 1, number: 'Р-0001', client_id: 1, client_name: 'Интегро Клиент', client_phone: '',
@@ -313,7 +344,7 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (21)', navCount === 21);
+  check('боковое меню: ' + navCount + ' пунктов (22)', navCount === 22);
   check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
     [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
@@ -342,14 +373,14 @@ async function testAdmin() {
     await wait(30);
   };
   await clickGroup('CRM');
-  check('группа CRM свёрнута: 14 пунктов (7 скрыто)', d.querySelectorAll('.nav-item').length === 14,
+  check('группа CRM свёрнута: 14 пунктов (8 скрыто)', d.querySelectorAll('.nav-item').length === 14,
     `got ${d.querySelectorAll('.nav-item').length}`);
   check('состояние группы в localStorage',
     (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта: 21 пункт', d.querySelectorAll('.nav-item').length === 21,
+  check('группа CRM раскрыта: 22 пункта', d.querySelectorAll('.nav-item').length === 22,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
@@ -438,6 +469,18 @@ async function testAdmin() {
   check('ремонт: кнопки «Новый ремонт» и «Статусы»',
     [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Новый ремонт'))
     && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Статусы')));
+
+  // выездные работы: экран «Выезды»
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'field').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  check('выезды: статистика (4 карточки)', d.querySelectorAll('#tabBody .stat-card').length === 4,
+    `got ${d.querySelectorAll('#tabBody .stat-card').length}`);
+  check('выезды: список и статус-чип',
+    d.querySelectorAll('#tabBody .table tbody tr').length === 1
+    && /Запланирован/.test(d.querySelector('#tabBody .table tbody tr td:nth-child(4)')?.textContent || ''));
+  check('выезды: кнопки «Новый выезд» и «Мобильный»',
+    [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Новый выезд'))
+    && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Мобильный')));
 
   // журнал
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'audit').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -592,15 +635,115 @@ async function testAdmin() {
   mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
   await wait(150);
   const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
-  check('менеджер: CRM + Ремонт + Чат + Монтаж + Финансы + Доступ (11 пунктов)', mNav.length === 11, `got ${mNav.length}`);
+  check('менеджер: CRM + Ремонт + Выезды + Чат + Монтаж + Финансы + Доступ (12 пунктов)', mNav.length === 12, `got ${mNav.length}`);
   check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
   check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
+}
+
+/* ---------- мобильный PWA-клиент /field.html ---------- */
+async function testFieldPage() {
+  console.log('\n== Мобильный PWA /field.html ==');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'field.html'), 'utf8');
+  const dom = new JSDOM(html, { url: 'http://localhost/field.html', runScripts: 'outside-only', pretendToBeVisual: true });
+  const { window } = dom;
+  const FME = { id: 1, username: 'admin', role: 'admin', full_name: 'Администратор' };
+  const FST = [
+    { code: 'scheduled', name: 'Запланирован', color: '#3b82f6' },
+    { code: 'on_way', name: 'В пути', color: '#f59e0b' },
+    { code: 'on_site', name: 'На месте', color: '#a855f7' },
+    { code: 'done', name: 'Выполнен', color: '#3ddc84' },
+    { code: 'cancelled', name: 'Отменён', color: '#8a8a92' },
+  ];
+  const fvisit = {
+    id: 1, number: 'В-0001', client_id: 1, client_name: 'Тест Клиент', client_phone: '+7 999 000-11-22',
+    repair_order_id: null, repair_number: null, title: 'Обследование офиса',
+    address: 'Псков, ул. Ленина, 5', planned_at: '2026-12-01 10:00',
+    engineer_id: 1, engineer_name: 'Администратор', status: 'scheduled',
+    status_name: 'Запланирован', status_color: '#3b82f6', result: '',
+    created_at: '2026-11-30 10:00:00', updated_at: '2026-11-30 10:00:00', closed_at: null,
+    rights: { create: true, update: true, delete: false },
+    events: [{ id: 1, kind: 'create', text: '', user_name: 'Администратор',
+      created_at: '2026-11-30 10:00:00', lat: null, lng: null }],
+  };
+  let fPatch = null;
+  window.fetch = makeFetch({
+    // порядок ключей важен: '/api/field/visits/1' раньше '/api/field/visits'
+    '/api/field/visits/1': (opts) => {
+      if (opts && opts.method === 'PATCH') {
+        const b = JSON.parse(opts.body);
+        fPatch = b;
+        if (b.status) {
+          fvisit.status = b.status;
+          const st = FST.find((x) => x.code === b.status);
+          if (st) { fvisit.status_name = st.name; fvisit.status_color = st.color; }
+          fvisit.events.push({
+            id: 2, kind: 'status', text: '', from_status_name: 'Запланирован',
+            to_status_name: st ? st.name : b.status, user_name: 'Администратор',
+            created_at: '2026-11-30 11:00:00', lat: b.lat !== undefined ? b.lat : null, lng: b.lng !== undefined ? b.lng : null,
+          });
+        }
+      }
+      return { body: JSON.parse(JSON.stringify(fvisit)) };
+    },
+    '/api/field/visits': { body: {
+      visits: [JSON.parse(JSON.stringify(fvisit))],
+      statuses: FST,
+      engineers: [{ id: 1, username: 'admin', full_name: 'Администратор' }],
+      rights: { create: true, update: true, delete: false },
+    } },
+    '/api/auth/login': { body: { token: 'tok-field', user: FME } },
+    '/api/auth/me': { body: FME },
+  });
+  window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'field.js'), 'utf8'));
+  await wait(80);
+
+  const d = window.document;
+  check('field: экран входа до авторизации', !d.querySelector('#loginScreen').hidden && d.querySelector('#app').hidden);
+  const fieldJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'field.js'), 'utf8');
+  check('field: страница — PWA (manifest + theme-color + регистрация SW)',
+    html.includes('manifest.webmanifest') && html.includes('theme-color')
+    && fieldJs.includes('serviceWorker.register'));
+
+  const flf = d.querySelector('#loginForm');
+  flf.elements.username.value = 'admin';
+  flf.elements.password.value = 'x';
+  flf.dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
+  await wait(250);
+
+  check('field: приложение после входа', !d.querySelector('#app').hidden && d.querySelector('#loginScreen').hidden);
+  const cards = d.querySelectorAll('#visitList .visit-card');
+  check('field: список выездов (1 карточка)', cards.length === 1, `got ${cards.length}`);
+  check('field: карточка В-0001 и статус-чип',
+    !!cards[0] && cards[0].textContent.includes('В-0001') && /Запланирован/.test(cards[0].textContent));
+  check('field: кнопка «+ Выезд» по правам', !d.querySelector('#newBtn').hidden);
+  check('field: чипы статусов (Все + 5)', d.querySelectorAll('#statusChips .chip').length === 6,
+    `got ${d.querySelectorAll('#statusChips .chip').length}`);
+
+  // карточка
+  cards[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  const body = d.querySelector('#detailBody');
+  check('field: карточка открыта (объект и адрес)',
+    body.textContent.includes('Обследование офиса') && body.textContent.includes('Ленина'));
+  const sBtns = [...body.querySelectorAll('.status-actions .btn')];
+  check('field: маршрут статусов (В пути / Отменён)',
+    sBtns.length === 2 && sBtns.some((b) => b.textContent === 'В пути')
+    && sBtns.some((b) => b.textContent === 'Отменён'));
+
+  // смена статуса: в jsdom геолокации нет → PATCH без координат
+  sBtns.find((b) => b.textContent === 'В пути').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(150);
+  check('field: PATCH статуса ушёл на сервер', !!fPatch && fPatch.status === 'on_way',
+    JSON.stringify(fPatch));
+  check('field: карточка перерисована — впереди «На месте»',
+    [...d.querySelectorAll('#detailBody .status-actions .btn')].some((b) => b.textContent === 'На месте'));
 }
 
 (async () => {
   await testMainPage();
   await testAboutPage();
   await testAdmin();
+  await testFieldPage();
   console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nВсе проверки пройдены ✓');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
