@@ -98,6 +98,16 @@ async function testMainPage() {
   check('чат: закрытие — панель скрыта, значок остался',
     d.querySelector('.chat-panel').hidden && !!d.querySelector('.chat-fab'));
 
+  // клиентский контракт: токен в X-Visitor-Token, сеть не обнуляет чат, профиль со списком обращений
+  const supportSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'support.js'), 'utf8');
+  const accountSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'account.js'), 'utf8');
+  check('чат: visitor-токен уходит в X-Visitor-Token (иначе400 и переписка не грузится)',
+    supportSrc.includes("headers['X-Visitor-Token'] = token"));
+  check('чат: сбой сети не стирает токен (только 400/404)',
+    supportSrc.includes('e.status !== 400') && supportSrc.includes('e.status !== 404'));
+  check('профиль: список обращений клиента (site/threads + openThread)',
+    accountSrc.includes('/api/site/threads') && supportSrc.includes('openThread'));
+
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
   check('логотип в герое', d.querySelector('.hero__logo-text').textContent === 'JetLab');
   check('бегущая строка заполнена', d.querySelectorAll('.marquee__item').length === content.marquee.length * 2);
@@ -289,6 +299,12 @@ async function testAdmin() {
       last_text: 'Не включается принтер', updated_at: '2026-11-30 11:01:00',
       user_name: null, user_email: null,
     }] } },
+    '/api/admin/site-users': { body: { users: [
+      { id: 1, email: 'client@site.test', name: 'Клиент Сайта', phone: '+79990001122',
+        confirmed_at: null, last_seen_at: '2026-11-30 10:00:00', created_at: '2026-11-30 09:00:00', threads_count: 2 },
+      { id: 2, email: 'confirmed@site.test', name: 'Подтверждённый', phone: '',
+        confirmed_at: '2026-11-30 09:30:00', last_seen_at: null, created_at: '2026-11-30 08:00:00', threads_count: 0 },
+    ] } },
     '/api/support/settings': { body: {
       greeting: 'Здравствуйте! Мы на связи.', hours: 'Пн–Пт 9:00–18:00', rules: [],
       llm_enabled: false, llm_base_url: 'https://api.openai.com/v1', llm_model: '', llm_key_set: false,
@@ -418,6 +434,11 @@ async function testAdmin() {
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
   check('боковое меню: ' + navCount + ' пунктов (24)', navCount === 24);
+  await wait(150); // первый опрос бейджа поддержки (showApp → pollSupportUnread)
+  const supBadge = d.querySelector('#badgeSupport');
+  check('уведомление в CRM: бейдж «Поддержка» = 2 (mock visitor_unread)',
+    !!supBadge && !supBadge.hidden && supBadge.textContent === '2',
+    supBadge ? `hidden=${supBadge.hidden} text=${supBadge.textContent}` : 'нет элемента');
   check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
     [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
@@ -464,6 +485,13 @@ async function testAdmin() {
   d.querySelector('.support-thread').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(90);
   check('поддержка: переписка и поле ответа', !!d.querySelector('.support-msg') && !!d.querySelector('.support-reply'));
+  await wait(120); // асинхронная карточка «Пользователи сайта»
+  check('поддержка: карточка «Пользователи сайта» (список + действия)',
+    /Пользователи сайта/.test((d.querySelector('#tabBody') || {}).textContent || '')
+    && /client@site\.test/.test((d.querySelector('#tabBody') || {}).textContent || '')
+    && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent === 'Подтвердить')
+    && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent === 'Письмо'),
+    ((d.querySelector('#tabBody') || {}).textContent || '').slice(0, 300));
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'mail').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(140);
   check('почта: отправка + журнал исходящих',

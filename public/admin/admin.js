@@ -24,6 +24,8 @@
     catalogCache: null, // справочник смет (загружается лениво)
     chat: { loaded: false, messages: [], hasMore: false, pendingFiles: [], editingId: null },
     chatUnread: 0,
+    supportUnread: 0,   // непрочитанные сообщения посетителей в чате поддержки
+    supportTimer: null, // опрос бейджа «Поддержка»
     chatTimer: null,
     chatNotifyTimer: null, // глобальный опрос непрочитанного (живёт вне вкладки)
     chatMembers: [],       // сотрудники для @упоминаний
@@ -1817,6 +1819,26 @@
     if (!badge) return;
     badge.textContent = state.chatUnread;
     badge.hidden = !state.chatUnread;
+  }
+
+  function updateSupportBadge() {
+    const badge = $('#badgeSupport');
+    if (!badge) return;
+    badge.textContent = state.supportUnread;
+    badge.hidden = !state.supportUnread;
+  }
+
+  /** Уведомление в CRM: непрочитанные сообщения посетителей в чате поддержки. */
+  async function pollSupportUnread() {
+    if (!userHasPerm('support.view')) return;
+    try {
+      const res = await api('/api/support/threads?status=open');
+      const n = (res.threads || []).reduce((a, t) => a + (Number(t.visitor_unread) || 0), 0);
+      const grew = n > state.supportUnread;
+      state.supportUnread = n;
+      updateSupportBadge();
+      if (grew && n > 0) toast('Поддержка: новые сообщения от посетителей — ' + n);
+    } catch { /* нет прав/сеть — бейдж просто не обновляется */ }
   }
 
   /* ======================================================================
@@ -3851,10 +3873,10 @@
       b.dataset.tab = m.id;
       b.innerHTML = '<span></span>';
       b.firstChild.textContent = m.title;
-      if (m.id === 'requests' || m.id === 'chat') {
+      if (m.id === 'requests' || m.id === 'chat' || m.id === 'support') {
         const badge = document.createElement('span');
         badge.className = 'nav-item__badge';
-        badge.id = m.id === 'requests' ? 'badgeRequests' : 'badgeChat';
+        badge.id = m.id === 'requests' ? 'badgeRequests' : m.id === 'chat' ? 'badgeChat' : 'badgeSupport';
         badge.hidden = true;
         b.appendChild(badge);
       }
@@ -5593,6 +5615,96 @@
 
     await loadList();
     supportPoll = setInterval(() => { loadList(true); if (currentId) loadThread(); }, 15000);
+
+    // --- пользователи сайта (администрирование аккаунтов) ---
+    const usersCard = document.createElement('div');
+    usersCard.className = 'card';
+    usersCard.innerHTML = '<div class="card__title">Пользователи сайта</div><p class="empty-note">Загрузка…</p>';
+    body.appendChild(usersCard);
+    renderSiteUsers(usersCard);
+  }
+
+  /** Администрирование аккаунтов клиентов сайта: список, подтверждение почты, удаление. */
+  async function renderSiteUsers(card) {
+    let rows = [];
+    try {
+      const res = await api('/api/admin/site-users');
+      rows = res.users || [];
+    } catch (e) {
+      card.innerHTML = '<div class="card__title">Пользователи сайта</div>' +
+        '<p class="empty-note">' + (e.message === 'unauthorized' ? 'Нет доступа' : 'Ошибка: ' + esc(e.message)) + '</p>';
+      return;
+    }
+    card.innerHTML = '<div class="card__title">Пользователи сайта</div>';
+    if (!rows.length) {
+      card.innerHTML += '<p class="empty-note">Зарегистрированных клиентов пока нет</p>';
+      return;
+    }
+    const canManage = userHasPerm('staff.manage');
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    const table = document.createElement('table');
+    table.className = 'table';
+    table.innerHTML = '<thead><tr><th>Клиент</th><th>Почта</th><th>Подтверждение</th><th>Последний визит</th><th>Обращений</th><th></th></tr></thead><tbody></tbody>';
+    const tb = table.querySelector('tbody');
+    rows.forEach((u) => {
+      const tr = document.createElement('tr');
+      const confirmed = !!u.confirmed_at;
+      tr.innerHTML =
+        '<td class="table__main">' + esc(u.name || '—') + '</td>' +
+        '<td>' + esc(u.email) + '</td>' +
+        '<td>' + (confirmed ? '<span class="chip">подтверждена</span>' : '<span class="chip chip--new">не подтверждена</span>') + '</td>' +
+        '<td>' + (u.last_seen_at
+          ? new Date(Number(u.last_seen_at)).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+          : '—') + '</td>' +
+        '<td>' + (Number(u.threads_count) || 0) + '</td>' +
+        '<td class="table__actions"></td>';
+      const actions = tr.querySelector('.table__actions');
+      if (!confirmed) {
+        const confirmBtn = document.createElement('button');
+        confirmBtn.className = 'btn btn--ghost';
+        confirmBtn.textContent = 'Подтвердить';
+        confirmBtn.addEventListener('click', async () => {
+          try {
+            await api('/api/admin/site-users/' + u.id + '/confirm', { method: 'POST' });
+            toast('Почта подтверждена: ' + u.email);
+            renderSiteUsers(card);
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        actions.appendChild(confirmBtn);
+        const mailBtn = document.createElement('button');
+        mailBtn.className = 'btn btn--ghost';
+        mailBtn.textContent = 'Письмо';
+        mailBtn.title = 'Отправить письмо подтверждения повторно';
+        mailBtn.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/admin/site-users/' + u.id + '/resend-confirm', { method: 'POST' });
+            toast(res.sent ? 'Письмо подтверждения отправлено' : 'Письмо не ушло — ссылка скопирована');
+            if (!res.sent && res.confirm_url) {
+              try { await navigator.clipboard.writeText(res.confirm_url); } catch { /* ignore */ }
+            }
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        actions.appendChild(mailBtn);
+      }
+      if (canManage) {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'btn btn--danger';
+        delBtn.textContent = 'Удалить';
+        delBtn.addEventListener('click', async () => {
+          if (!confirm('Удалить аккаунт ' + u.email + '? Обращения останутся, но без привязки к клиенту.')) return;
+          try {
+            await api('/api/admin/site-users/' + u.id, { method: 'DELETE' });
+            toast('Аккаунт удалён');
+            renderSiteUsers(card);
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        actions.appendChild(delBtn);
+      }
+      tb.appendChild(tr);
+    });
+    wrap.appendChild(table);
+    card.appendChild(wrap);
   }
 
   /* --- настройки чата/автоответчика (внутри вкладки «Поддержка») --- */
@@ -6210,6 +6322,8 @@
   }
 
   function showLogin(msg) {
+    if (state.supportTimer) { clearInterval(state.supportTimer); state.supportTimer = null; }
+    state.supportUnread = 0;
     $('#app').hidden = true;
     $('#loginScreen').style.display = 'flex';
     setLoginView('login');
@@ -6233,6 +6347,11 @@
 
     renderTopbarUser();
     buildSidebar();
+
+    // уведомления в CRM: бейдж «Поддержка» (сразу + каждые 30 с)
+    pollSupportUnread();
+    if (state.supportTimer) clearInterval(state.supportTimer);
+    state.supportTimer = setInterval(pollSupportUnread, 30000);
 
     try {
       const owners = await api('/api/crm/stats');

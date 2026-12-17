@@ -17,5 +17,6 @@
 - Меню: Поддержка (CRM, perm support.view), Почта (Система, perm mail.view); userHasPerm-фильтр buildSidebar.
 - Матрица 15 модулей; МGR-мок +support → менеджер 13 пунктов (почта скрыта).
 
+## Итерации после З5 (слиты в main): свёртка чата в значок; [hidden] reset (чат скрыт при открытии); фикс X-Visitor-Token (F5/ответы), бейдж «Поддержка» в CRM, «Мои обращения» в профиле, карточка «Пользователи сайта».
 ## Тесты: npm test (smoke + api) = 448 ✓ (npm install --ignore-scripts + npm_config_nodedir=/usr/local npm rebuild better-sqlite3 после флипа).
 ## Процедура: аудит → план → согласование → реализация; тесты после этапа; не переписывать без необходимости; PR через --body-file, .pr-body.md удалить до add.
