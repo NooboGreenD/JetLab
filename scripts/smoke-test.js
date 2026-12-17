@@ -78,7 +78,8 @@ async function testMainPage() {
 
   // вход/регистрация и чат поддержки (задача 5)
   check('шапка: кнопка «Вход»', (d.querySelector('#accountBtn') || {}).textContent === 'Вход');
-  check('чат: плавающая кнопка «Написать в поддержку»', !!d.querySelector('.chat-fab'));
+  check('чат: скрыт в маленький значок (круглая кнопка без надписи)',
+    !!d.querySelector('.chat-fab') && !d.querySelector('.chat-fab__label'));
   d.querySelector('#accountBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(30);
   check('вход: модалка с вкладками Вход/Регистрация',
@@ -93,8 +94,9 @@ async function testMainPage() {
   check('чат: панель открылась, форма старта темы',
     !d.querySelector('.chat-panel').hidden && !d.querySelector('.chat-meta').hidden);
   d.querySelector('.chat-panel__close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait(20);
-  check('чат: панель закрывается', d.querySelector('.chat-panel').hidden);
+  await wait(260); // свёртка: панель скрывается с анимацией (~160 мс)
+  check('чат: закрытие — панель скрыта, значок остался',
+    d.querySelector('.chat-panel').hidden && !!d.querySelector('.chat-fab'));
 
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
   check('логотип в герое', d.querySelector('.hero__logo-text').textContent === 'JetLab');

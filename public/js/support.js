@@ -59,7 +59,7 @@
   fab.type = 'button';
   fab.className = 'chat-fab';
   fab.setAttribute('aria-label', 'Чат с поддержкой');
-  fab.innerHTML = '<span class="chat-fab__icon" aria-hidden="true">💬</span><span class="chat-fab__label">Написать в поддержку</span>';
+  fab.innerHTML = '<span class="chat-fab__icon" aria-hidden="true">💬</span>';
   document.body.appendChild(fab);
 
   const panel = document.createElement('div');
@@ -68,7 +68,7 @@
   panel.innerHTML =
     '<div class="chat-panel__head">' +
     '  <div><b>Поддержка JetLab</b><div class="chat-panel__sub">Отвечаем в рабочее время</div></div>' +
-    '  <button type="button" class="chat-panel__close" aria-label="Закрыть чат">✕</button>' +
+    '  <button type="button" class="chat-panel__close" aria-label="Свернуть чат" title="Свернуть в значок">✕</button>' +
     '</div>' +
     '<form class="chat-meta" hidden>' +
     '  <p class="chat-meta__hint">Опишите вопрос — ответим здесь же; зарегистрированным клиентам дублируем на почту.</p>' +
@@ -91,16 +91,28 @@
   const closeBtn = $('.chat-panel__close', panel);
 
   /* ---------- состояние/открытие ---------- */
+  let hideTimer = null;
   function setOpen(v) {
-    panel.hidden = !v;
-    fab.classList.toggle('is-open', v);
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
     if (v) {
+      panel.classList.remove('is-collapsing');
+      panel.hidden = false;
+      fab.classList.add('is-open');
       ensureThread().catch(() => { /* показано внутри */ });
       if (!pollTimer) pollTimer = setInterval(refresh, 15000);
-    } else if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
+      return;
     }
+    // Свёртка в значок: панель скрывается (с анимацией), но НЕ закрывается —
+    // тема, токен и переписка сохраняются, повторное открытие продолжает чат.
+    fab.classList.remove('is-open');
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (panel.hidden) return;
+    panel.classList.add('is-collapsing');
+    hideTimer = setTimeout(() => {
+      panel.classList.remove('is-collapsing');
+      panel.hidden = true;
+      hideTimer = null;
+    }, 160);
   }
   fab.addEventListener('click', () => setOpen(panel.hidden));
   closeBtn.addEventListener('click', () => setOpen(false));
