@@ -1367,3 +1367,55 @@ html[data-theme='light'] .pill--kind-video { color: #c026d3; }
 
 /* ---------- чат: аватар-картинка ---------- */
 .msg__avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+
+/* ============ ПОДДЕРЖКА / ПОЧТА / ДОКУМЕНТЫ / РОЛИ (задача 5) ============ */
+.support-grid { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 16px; align-items: start; }
+@media (max-width: 980px) { .support-grid { grid-template-columns: 1fr; } }
+.support-threads { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 60vh; overflow-y: auto; }
+.support-thread {
+  text-align: left; border: 1px solid var(--line); background: var(--panel2);
+  border-radius: 10px; padding: 10px 12px; cursor: pointer; color: var(--text);
+}
+.support-thread:hover { border-color: var(--line-h); }
+.support-thread.is-active { border-color: var(--text); background: var(--panel); }
+.support-thread__top { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.support-thread__who { font-weight: 700; font-size: 13.5px; }
+.support-thread__time { color: var(--muted); font-size: 12px; margin-left: auto; }
+.support-thread__last { color: var(--muted); font-size: 13px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.support-conv { display: flex; flex-direction: column; min-height: 420px; }
+.support-conv__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.support-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 0; max-height: 46vh; }
+.support-msg { border: 1px solid var(--line); background: var(--panel2); border-radius: 12px 12px 12px 4px; padding: 8px 12px; max-width: 85%; font-size: 14px; }
+.support-msg.is-staff { align-self: flex-end; background: var(--panel); border-color: var(--line-h); border-radius: 12px 12px 4px 12px; }
+.support-msg__meta { font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+.support-msg__text { white-space: pre-wrap; word-break: break-word; }
+.support-reply { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.support-reply textarea {
+  width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--field, var(--panel2)); color: var(--text); padding: 10px 12px;
+  font-family: inherit; font-size: 14px;
+}
+.filter-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+/* правила автоответчика */
+.rules-box { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.rule-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+.rule-row input {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--field, var(--panel2));
+  color: var(--text); padding: 8px 10px; font-size: 13.5px;
+}
+@media (max-width: 720px) { .rule-row { grid-template-columns: 1fr; } }
+
+/* документы в модалке */
+.doc-frame { width: 100%; min-height: 60vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+
+/* роли: ячейка чипа + удаление кастомной роли */
+.roles-chip-cell { display: inline-flex; align-items: center; gap: 4px; }
+.roles-chip-del {
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  border-radius: 8px; width: 24px; height: 24px; cursor: pointer; font-size: 12px;
+  line-height: 1; padding: 0;
+}
+.roles-chip-del:hover { border-color: #ef4444; color: #ef4444; }
+
+.muted { color: var(--muted); }

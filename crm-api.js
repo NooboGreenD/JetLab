@@ -486,6 +486,44 @@ router.get('/audit', requirePerm('audit', 'view'), ah(async (req, res) => {
 }));
 
 /* ================= роли и права (матрица доступа) ================= */
+/* Создание своей конфигурации прав (не-system роль). */
+router.post('/roles', requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const b = req.body || {};
+  const code = String(b.code || '').trim().toLowerCase();
+  const name = String(b.name || '').trim().slice(0, 100);
+  const description = String(b.description || '').trim().slice(0, 300);
+  if (!/^[a-z][a-z0-9_]{2,31}$/.test(code)) {
+    return res.status(400).json({ error: 'Код роли: 3–32 символа, латиница, начинается с буквы' });
+  }
+  if (!name) return res.status(400).json({ error: 'Укажите название роли' });
+  if (await db.prepare('SELECT id FROM roles WHERE code = ?').get(code)) {
+    return res.status(400).json({ error: 'Роль с таким кодом уже существует' });
+  }
+  const valid = (p) => p === '*' || /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(p);
+  const perms = Array.isArray(b.permissions)
+    ? [...new Set(b.permissions.filter((p) => typeof p === 'string' && valid(p)))]
+    : [];
+  await db.prepare('INSERT INTO roles (code, name, description, permissions, is_system) VALUES (?,?,?,?,0)')
+    .run(code, name, description, JSON.stringify(perms));
+  invalidateRoles();
+  await audit(req.user.id, 'role.create', 'role', code, `${name}: ${perms.length} прав`);
+  res.json({ ok: true, code, name, description, permissions: perms, is_system: false });
+}));
+
+router.delete('/roles/:code', requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const role = await getRole(req.params.code);
+  if (!role) return res.status(404).json({ error: 'Роль не найдена' });
+  if (role.is_system) return res.status(400).json({ error: 'Системную роль нельзя удалить' });
+  const used = (await db.prepare('SELECT COUNT(*) c FROM users WHERE role = ?').get(role.code)).c;
+  if (used > 0) {
+    return res.status(400).json({ error: `К роли привязаны сотрудники (${used}) — сначала переведите их на другую роль` });
+  }
+  await db.prepare('DELETE FROM roles WHERE code = ?').run(role.code);
+  invalidateRoles();
+  await audit(req.user.id, 'role.delete', 'role', role.code, role.name);
+  res.json({ ok: true });
+}));
+
 router.get('/roles', requirePerm('staff', 'view'), ah(async (req, res) => {
   const roles = (await getRoles()).map((r) => ({
     code: r.code, name: r.name, description: r.description,

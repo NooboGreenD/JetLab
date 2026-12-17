@@ -29,6 +29,8 @@ const PERM_MATRIX = [
   { module: 'site', title: 'Сайт и контент', actions: ['view', 'manage'] },
   { module: 'staff', title: 'Сотрудники и роли', actions: ['view', 'manage'] },
   { module: 'audit', title: 'Журнал действий', actions: ['view'] },
+  { module: 'mail', title: 'Почта (исходящие письма)', actions: ['view', 'send'] },
+  { module: 'support', title: 'Поддержка (чат сайта)', actions: ['view', 'reply'] },
 ];
 
 /** Разбор JSON-списка прав роли. */

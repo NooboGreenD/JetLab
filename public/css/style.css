@@ -907,3 +907,137 @@ ul { list-style: none; }
   .marquee__track, .hero__streaks, .hero__scroll span { animation: none; }
   .reveal { opacity: 1; transform: none; transition: none; }
 }
+
+/* ============ ЛИЧНЫЙ КАБИНЕТ И ЧАТ ПОДДЕРЖКИ (задача 5) ============ */
+.header__account { border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.header__account.is-auth { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+.site-toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  z-index: 1000; background: var(--ink); color: #fff; padding: 12px 18px;
+  border-radius: 10px; font-size: 14px; max-width: min(92vw, 480px);
+  box-shadow: 0 10px 30px rgba(0,0,0,.25);
+}
+.site-toast.is-err { background: var(--red); }
+
+/* --- модалка входа/регистрации --- */
+#siteModalRoot { position: fixed; inset: 0; z-index: 990; }
+.site-modal-overlay {
+  position: absolute; inset: 0; background: rgba(16,16,19,.55);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.site-modal {
+  background: var(--bg); border-radius: var(--radius); width: min(440px, 100%);
+  max-height: 90vh; overflow: auto; box-shadow: 0 24px 60px rgba(0,0,0,.3);
+}
+.site-modal__head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 20px 0;
+}
+.site-modal__head h3 { margin: 0; font-size: 20px; }
+.site-modal__close {
+  border: 0; background: transparent; font-size: 20px; cursor: pointer;
+  color: var(--muted); padding: 4px 8px;
+}
+.site-modal__body { padding: 14px 20px 22px; }
+.site-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.site-tab {
+  flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); cursor: pointer; font-weight: 600; color: var(--muted);
+}
+.site-tab.is-active { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.site-modal form label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+.site-modal form input {
+  display: block; width: 100%; margin-top: 5px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; font-size: 15px;
+  background: var(--bg); color: var(--text);
+}
+.site-form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.site-form__hint { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+.site-form__msg { font-size: 13.5px; color: var(--red-ink); min-height: 18px; margin: 0 0 10px; }
+.site-form__msg.is-ok { color: var(--blue-ink); }
+.site-form__msg a { color: var(--blue-ink); }
+.link-btn { border: 0; background: none; color: var(--blue-ink); text-decoration: underline; cursor: pointer; font-size: inherit; padding: 0; }
+.site-modal .btn { width: 100%; }
+.site-account { text-align: center; padding: 6px 0; }
+.site-account__name { font-size: 18px; font-weight: 800; }
+.site-account__email { color: var(--muted); font-size: 14px; margin-top: 3px; }
+.site-account__badge {
+  display: inline-block; margin-top: 10px; font-size: 12px; padding: 4px 10px;
+  border-radius: 999px; background: #e8f6ee; color: #157347;
+}
+.site-account__badge.is-warn { background: #fff4d6; color: #8a6d00; }
+.site-account__actions { display: grid; gap: 10px; margin-top: 18px; }
+
+/* --- виджет чата --- */
+.chat-fab {
+  position: fixed; right: 20px; bottom: 20px; z-index: 900;
+  display: flex; align-items: center; gap: 9px;
+  border: 0; cursor: pointer; border-radius: 999px;
+  background: var(--ink); color: var(--bg);
+  padding: 14px 20px; font-size: 15px; font-weight: 700;
+  box-shadow: 0 12px 30px rgba(0,0,0,.28);
+  transition: transform .15s ease, background .15s ease;
+}
+.chat-fab:hover { background: var(--yellow); color: #101013; transform: translateY(-2px); }
+.chat-fab.is-open { display: none; }
+.chat-panel {
+  position: fixed; right: 20px; bottom: 20px; z-index: 901;
+  width: min(380px, calc(100vw - 32px)); height: min(560px, calc(100vh - 48px));
+  background: var(--bg); border: 1px solid var(--line);
+  border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,.3);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.chat-panel__head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  background: var(--ink); color: var(--bg); padding: 14px 16px;
+}
+.chat-panel__sub { font-size: 12px; opacity: .75; margin-top: 2px; }
+.chat-panel__close {
+  border: 0; background: transparent; color: inherit; font-size: 18px;
+  cursor: pointer; padding: 2px 6px;
+}
+.chat-meta { padding: 16px; display: grid; gap: 12px; }
+.chat-meta__hint { font-size: 13.5px; color: var(--muted); margin: 0; }
+.chat-meta label { font-size: 12.5px; color: var(--muted); display: block; }
+.chat-meta input {
+  display: block; width: 100%; margin-top: 5px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; font-size: 15px;
+  background: var(--bg); color: var(--text);
+}
+.chat-msgs {
+  flex: 1; overflow-y: auto; padding: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--bg-alt);
+}
+.chat-msg {
+  max-width: 86%; background: var(--bg-card); border: 1px solid var(--line);
+  border-radius: 14px 14px 14px 4px; padding: 9px 12px; font-size: 14px;
+}
+.chat-msg.is-own {
+  align-self: flex-end; background: var(--ink); color: var(--bg);
+  border-color: var(--ink); border-radius: 14px 14px 4px 14px;
+}
+.chat-msg--auto { background: #f3f0ff; border-color: #d9d2ff; }
+.chat-msg__meta { font-size: 11.5px; opacity: .7; margin-bottom: 3px; }
+.chat-msg__text { white-space: pre-wrap; word-break: break-word; }
+.chat-reply {
+  display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.chat-reply textarea {
+  flex: 1; resize: none; border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 11px; font-size: 14px; font-family: inherit;
+  background: var(--bg); color: var(--text);
+}
+.chat-reply .btn { padding: 9px 14px; }
+.chat-panel__foot {
+  font-size: 11.5px; color: var(--muted); padding: 8px 12px;
+  border-top: 1px solid var(--line); background: var(--bg);
+}
+@media (max-width: 560px) {
+  .chat-fab__label { display: none; }
+  .chat-fab { padding: 15px; border-radius: 50%; }
+  .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 90px); }
+  .site-form__row { grid-template-columns: 1fr; }
+}

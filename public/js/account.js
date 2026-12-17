@@ -1,0 +1,235 @@
+/* JetLab — вход/регистрация клиентов на публичном сайте.
+   Аккаунт подтверждается письмом с no-reply@ (/?confirm=<token>).
+   Чат поддержки привязывается к аккаунту автоматически — письма-уведомления
+   уходят только зарегистрированным клиентам (см. support-api). */
+(function () {
+  'use strict';
+
+  const LS = 'jetlab_site_session';
+  const $ = (s, r) => (r || document).querySelector(s);
+
+  let session = null;
+  try { session = JSON.parse(localStorage.getItem(LS) || 'null'); } catch { session = null; }
+
+  function toast(msg, isErr) {
+    const el = $('#siteToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('is-err', !!isErr);
+    el.hidden = false;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.hidden = true; }, 4000);
+  }
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (session && session.token) headers.Authorization = 'Bearer ' + session.token;
+    if (opts.body && typeof opts.body !== 'string') {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Ошибка запроса');
+    return data;
+  }
+
+  const accountBtn = $('#accountBtn');
+
+  function setAccountBtn() {
+    if (!accountBtn) return;
+    accountBtn.textContent = session && session.user ? 'Кабинет' : 'Вход';
+    accountBtn.classList.toggle('is-auth', !!(session && session.user));
+  }
+
+  function saveSession(token, user) {
+    session = { token, user };
+    try { localStorage.setItem(LS, JSON.stringify(session)); } catch { /* ignore */ }
+    setAccountBtn();
+  }
+
+  function clearSession() {
+    session = null;
+    try { localStorage.removeItem(LS); } catch { /* ignore */ }
+    setAccountBtn();
+  }
+
+  /* ---------- модалка ---------- */
+  let root = null;
+
+  function closeModal() {
+    if (root) { root.hidden = true; root.innerHTML = ''; }
+  }
+
+  function openModal(view) {
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'siteModalRoot';
+      root.hidden = true;
+      document.body.appendChild(root);
+    }
+    root.hidden = false;
+    root.innerHTML =
+      '<div class="site-modal-overlay"><div class="site-modal" role="dialog" aria-modal="true">' +
+      '<div class="site-modal__head"><h3 id="siteModalTitle">Вход</h3><button type="button" class="site-modal__close" aria-label="Закрыть">✕</button></div>' +
+      '<div class="site-modal__body"></div></div></div>';
+    root.querySelector('.site-modal__close').addEventListener('click', closeModal);
+    root.querySelector('.site-modal-overlay').addEventListener('mousedown', (e) => {
+      if (e.target.classList.contains('site-modal-overlay')) closeModal();
+    });
+    const body = root.querySelector('.site-modal__body');
+    if (view === 'account') renderAccount(body);
+    else renderAuth(body, view || 'login');
+  }
+
+  function renderAuth(body, view) {
+    $('#siteModalTitle', root).textContent = view === 'register' ? 'Регистрация' : 'Вход';
+    const tabs = document.createElement('div');
+    tabs.className = 'site-tabs';
+    tabs.innerHTML =
+      '<button type="button" class="site-tab' + (view === 'login' ? ' is-active' : '') + '" data-v="login">Вход</button>' +
+      '<button type="button" class="site-tab' + (view === 'register' ? ' is-active' : '') + '" data-v="register">Регистрация</button>';
+    tabs.addEventListener('click', (e) => {
+      const b = e.target.closest('.site-tab');
+      if (b) openModal(b.dataset.v);
+    });
+    body.appendChild(tabs);
+
+    const f = document.createElement('form');
+    if (view === 'login') {
+      f.innerHTML =
+        '<label>Email<input name="email" type="email" autocomplete="email" required></label>' +
+        '<label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>' +
+        '<p class="site-form__msg" data-msg></p>' +
+        '<button class="btn btn--primary" type="submit">Войти</button>';
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(f);
+        const msg = f.querySelector('[data-msg]');
+        msg.textContent = '';
+        try {
+          const res = await api('/api/site/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password') } });
+          saveSession(res.token, res.user);
+          closeModal();
+          toast('Вы вошли: ' + (res.user.name || res.user.email));
+        } catch (err) {
+          if (err.message.includes('подтверждён')) {
+            msg.innerHTML = err.message + ' <button type="button" class="link-btn" data-resend>Отправить снова</button>';
+            const rb = msg.querySelector('[data-resend]');
+            if (rb) rb.addEventListener('click', async () => {
+              try {
+                const r2 = await api('/api/site/resend-confirm', { method: 'POST', body: { email: fd.get('email') } });
+                toast(r2.message || 'Письмо отправлено');
+              } catch (e2) { toast(e2.message, true); }
+            });
+          } else {
+            msg.textContent = err.message;
+          }
+        }
+      });
+    } else {
+      f.innerHTML =
+        '<label>Имя<input name="name" maxlength="100" placeholder="Как к вам обращаться" required></label>' +
+        '<div class="site-form__row">' +
+        '<label>Email<input name="email" type="email" autocomplete="email" required></label>' +
+        '<label>Телефон<input name="phone" type="tel" maxlength="30" placeholder="+7 …"></label>' +
+        '</div>' +
+        '<label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="6" required></label>' +
+        '<p class="site-form__hint">Подтверждение аккаунта придёт письмом с no-reply@ — после него откроются уведомления чата на почту.</p>' +
+        '<p class="site-form__msg" data-msg></p>' +
+        '<button class="btn btn--primary" type="submit">Зарегистрироваться</button>';
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(f);
+        const msg = f.querySelector('[data-msg]');
+        msg.textContent = '';
+        try {
+          const res = await api('/api/site/register', {
+            method: 'POST',
+            body: { name: fd.get('name'), email: fd.get('email'), phone: fd.get('phone'), password: fd.get('password') },
+          });
+          if (res.confirm_url) {
+            msg.classList.add('is-ok');
+            msg.innerHTML = 'Аккаунт создан. Подтвердите: <a href="' + res.confirm_url + '">открыть ссылку подтверждения</a>';
+          } else {
+            msg.classList.add('is-ok');
+            msg.textContent = res.message || 'Письмо подтверждения отправлено — проверьте почту';
+          }
+        } catch (err) {
+          msg.textContent = err.message;
+        }
+      });
+    }
+    body.appendChild(f);
+  }
+
+  function renderAccount(body) {
+    const user = (session && session.user) || {};
+    $('#siteModalTitle', root).textContent = 'Личный кабинет';
+    body.innerHTML =
+      '<div class="site-account">' +
+      '<div class="site-account__name">' + escapeHtml(user.name || 'Клиент') + '</div>' +
+      '<div class="site-account__email">' + escapeHtml(user.email || '') + '</div>' +
+      (user.confirmed ? '<span class="site-account__badge">Почта подтверждена</span>'
+        : '<span class="site-account__badge is-warn">Почта не подтверждена</span>') +
+      '<div class="site-account__actions">' +
+      '<button type="button" class="btn btn--primary" data-support>Мои обращения (чат)</button>' +
+      '<button type="button" class="btn" data-logout>Выйти</button>' +
+      '</div></div>';
+    body.querySelector('[data-support]').addEventListener('click', () => {
+      closeModal();
+      if (window.jetlabSupport) window.jetlabSupport.open();
+    });
+    body.querySelector('[data-logout]').addEventListener('click', async () => {
+      try { await api('/api/site/logout', { method: 'POST' }); } catch { /* ignore */ }
+      clearSession();
+      closeModal();
+      toast('Вы вышли из аккаунта');
+    });
+  }
+
+  function escapeHtml(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  if (accountBtn) {
+    accountBtn.addEventListener('click', () => {
+      if (session && session.user) openModal('account');
+      else openModal('login');
+    });
+  }
+
+  /* ---------- ?confirm=<token> — подтверждение аккаунта ---------- */
+  (async function handleConfirm() {
+    let tok = '';
+    try { tok = new URLSearchParams(location.search).get('confirm') || ''; } catch { /* ignore */ }
+    if (!tok) return;
+    try {
+      const res = await api('/api/site/confirm', { method: 'POST', body: { token: tok } });
+      toast(res.message || 'Аккаунт подтверждён — войдите');
+      try {
+        const url = new URL(location.href);
+        url.searchParams.delete('confirm');
+        history.replaceState(null, '', url.pathname + url.search + url.hash);
+      } catch { /* ignore */ }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  })();
+
+  /* ---------- восстановление сессии ---------- */
+  (async function restore() {
+    if (!session || !session.token) { setAccountBtn(); return; }
+    try {
+      const user = await api('/api/site/me');
+      session.user = user;
+      try { localStorage.setItem(LS, JSON.stringify(session)); } catch { /* ignore */ }
+    } catch {
+      clearSession();
+    }
+    setAccountBtn();
+  })();
+
+  setAccountBtn();
+})();
