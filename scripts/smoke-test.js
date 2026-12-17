@@ -82,6 +82,8 @@ async function testMainPage() {
     !!d.querySelector('.chat-fab') && !d.querySelector('.chat-fab__label'));
   check('чат: бейдж непрочитанных на значке (скрыт без темы)',
     !!d.querySelector('.chat-fab__badge') && d.querySelector('.chat-fab__badge').hidden);
+  check('чат: карточка живого уведомления для онлайн-клиента (скрыта)',
+    !!d.querySelector('.site-notice') && d.querySelector('.site-notice').hidden);
   d.querySelector('#accountBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(30);
   check('вход: модалка с вкладками Вход/Регистрация',
@@ -112,6 +114,9 @@ async function testMainPage() {
   check('чат: фоновый опрос бейджа при свёрнутой панели (F5 не теряет ответы)',
     supportSrc.includes('chat-fab__badge') && supportSrc.includes('jetlab_support_seen')
     && supportSrc.includes('syncBadgeTimer'));
+  check('чат: уведомление один раз на ответ (notifyIfNew + notified-map)',
+    supportSrc.includes('notifyIfNew') && supportSrc.includes('jetlab_support_notified')
+    && supportSrc.includes('site-notice'));
   const adminSrc2 = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
   check('CRM: бейдж поддержки — опрос 15с + звук при новых',
     adminSrc2.includes('setInterval(pollSupportUnread, 15000)')
