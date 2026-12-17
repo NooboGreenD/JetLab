@@ -65,6 +65,10 @@
   fab.className = 'chat-fab';
   fab.setAttribute('aria-label', 'Чат с поддержкой');
   fab.innerHTML = '<span class="chat-fab__icon" aria-hidden="true">💬</span>';
+  const badgeEl = document.createElement('span');
+  badgeEl.className = 'chat-fab__badge';
+  badgeEl.hidden = true;
+  fab.appendChild(badgeEl);
   document.body.appendChild(fab);
 
   const panel = document.createElement('div');
@@ -96,6 +100,55 @@
   const closeBtn = $('.chat-panel__close', panel);
 
   /* ---------- состояние/открытие ---------- */
+  /* ---------- уведомления: бейдж непрочитанных на значке ---------- */
+  const LS_SEEN = 'jetlab_support_seen'; // { [threadId]: id последнего просмотренного }
+  let badgeTimer = null;
+
+  function readSeen(tid) {
+    try { return Number(JSON.parse(localStorage.getItem(LS_SEEN) || '{}')[tid] || 0); } catch { return 0; }
+  }
+  function writeSeen(tid, id) {
+    try {
+      const m = JSON.parse(localStorage.getItem(LS_SEEN) || '{}');
+      m[tid] = id;
+      localStorage.setItem(LS_SEEN, JSON.stringify(m));
+    } catch { /* ignore */ }
+  }
+  /** Счётчик ответов поддержки, которые клиент ещё не открыл. */
+  function updateFabBadge(msgs) {
+    if (!badgeEl) return;
+    if (!threadId) { badgeEl.hidden = true; return; }
+    const seen = readSeen(threadId);
+    const n = (msgs || []).filter((m) => Number(m.id) > seen && m.author !== 'visitor').length;
+    badgeEl.hidden = n === 0;
+    badgeEl.textContent = n > 9 ? '9+' : String(n);
+  }
+  function markSeen(msgs) {
+    if (!threadId || !msgs || !msgs.length) return;
+    writeSeen(threadId, Math.max(...msgs.map((m) => Number(m.id) || 0)));
+    updateFabBadge(msgs);
+  }
+  /** Один опрос, когда панель свёрнута: панель не трогаем, бейдж обновляем. */
+  async function checkBadge() {
+    if (!token || !panel.hidden) return;
+    try {
+      const res = await api('/api/support/thread');
+      threadId = res.thread.id;
+      updateFabBadge(res.messages || []);
+    } catch { /* тихо: сеть/401 — следующий тик */ }
+  }
+  /** Таймер фонового опроса: нужен только когда есть тема и панель свёрнута. */
+  function syncBadgeTimer() {
+    const need = !!token && panel.hidden;
+    if (need && !badgeTimer) {
+      badgeTimer = setInterval(checkBadge, 45000);
+      checkBadge(); // сразу: ответ мог прийти, пока страница была закрыта
+    } else if (!need && badgeTimer) {
+      clearInterval(badgeTimer);
+      badgeTimer = null;
+    }
+  }
+
   let hideTimer = null;
   function setOpen(v) {
     if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
@@ -105,6 +158,7 @@
       fab.classList.add('is-open');
       ensureThread().catch(() => { /* показано внутри */ });
       if (!pollTimer) pollTimer = setInterval(refresh, 15000);
+      syncBadgeTimer();
       return;
     }
     // Свёртка в значок: панель скрывается (с анимацией), но НЕ закрывается —
@@ -117,6 +171,7 @@
       panel.classList.remove('is-collapsing');
       panel.hidden = true;
       hideTimer = null;
+      syncBadgeTimer();
     }, 160);
   }
   fab.addEventListener('click', () => setOpen(panel.hidden));
@@ -147,6 +202,7 @@
   }
 
   window.jetlabSupport = { open: () => setOpen(true), close: () => setOpen(false), openThread };
+  syncBadgeTimer(); // страница открыта, панель свёрнута — проверить бейдж сразу
 
   // ссылка из письма-ответа поддержки (/?thread=N) — открываем чат
   try {
@@ -170,7 +226,9 @@
           if (threadId) { refresh().catch(() => {}); return; }
         } else {
           token = null;
+          threadId = null;
           try { localStorage.removeItem(LS_TOKEN); } catch { /* ignore */ }
+          syncBadgeTimer();
         }
       }
     }
@@ -234,6 +292,7 @@
       msgsBox.innerHTML = '<div class="chat-msg chat-msg--auto"><div class="chat-msg__text">Здравствуйте! Опишите проблему — мы ответим здесь.</div></div>';
       return;
     }
+    if (!panel.hidden) markSeen(msgs); else updateFabBadge(msgs);
     msgsBox.innerHTML = msgs.map((m) => {
       const mine = m.author === 'visitor';
       const who = m.author === 'auto' ? 'Автоответчик'

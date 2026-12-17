@@ -977,6 +977,7 @@ ul { list-style: none; }
 /* --- виджет чата --- */
 .chat-fab {
   position: fixed; right: 20px; bottom: 20px; z-index: 900;
+  /* badge-дочерний absolute привязан к этому fixed-контейнеру */
   width: 56px; height: 56px; padding: 0;
   display: flex; align-items: center; justify-content: center;
   border: 0; cursor: pointer; border-radius: 50%;
@@ -987,6 +988,13 @@ ul { list-style: none; }
 }
 .chat-fab:hover { background: var(--yellow); color: #101013; transform: translateY(-2px); }
 .chat-fab.is-open { display: none; }
+.chat-fab__badge {
+  position: absolute; top: -3px; right: -3px;
+  min-width: 18px; height: 18px; padding: 0 4px;
+  box-sizing: border-box; border-radius: 999px;
+  background: #dc2626; color: #fff; border: 2px solid var(--bg);
+  font-size: 11px; font-weight: 700; line-height: 14px; text-align: center;
+}
 .chat-panel {
   position: fixed; right: 20px; bottom: 20px; z-index: 901;
   width: min(380px, calc(100vw - 32px)); height: min(560px, calc(100vh - 48px));

@@ -80,6 +80,8 @@ async function testMainPage() {
   check('шапка: кнопка «Вход»', (d.querySelector('#accountBtn') || {}).textContent === 'Вход');
   check('чат: скрыт в маленький значок (круглая кнопка без надписи)',
     !!d.querySelector('.chat-fab') && !d.querySelector('.chat-fab__label'));
+  check('чат: бейдж непрочитанных на значке (скрыт без темы)',
+    !!d.querySelector('.chat-fab__badge') && d.querySelector('.chat-fab__badge').hidden);
   d.querySelector('#accountBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(30);
   check('вход: модалка с вкладками Вход/Регистрация',
@@ -107,6 +109,13 @@ async function testMainPage() {
     supportSrc.includes('e.status !== 400') && supportSrc.includes('e.status !== 404'));
   check('профиль: список обращений клиента (site/threads + openThread)',
     accountSrc.includes('/api/site/threads') && supportSrc.includes('openThread'));
+  check('чат: фоновый опрос бейджа при свёрнутой панели (F5 не теряет ответы)',
+    supportSrc.includes('chat-fab__badge') && supportSrc.includes('jetlab_support_seen')
+    && supportSrc.includes('syncBadgeTimer'));
+  const adminSrc2 = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
+  check('CRM: бейдж поддержки — опрос 15с + звук при новых',
+    adminSrc2.includes('setInterval(pollSupportUnread, 15000)')
+    && adminSrc2.includes("if (chatNotifyOn()) chatBeep()"));
 
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
   check('логотип в герое', d.querySelector('.hero__logo-text').textContent === 'JetLab');

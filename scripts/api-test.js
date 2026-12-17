@@ -848,6 +848,23 @@ async function main() {
     r = await req('POST', '/api/support/threads/' + TID + '/reopen', { token: AT2 });
     check('переоткрытие темы', r.status === 200, String(r.status));
 
+    // линковка: клиент вошёл ПОСЛЕ создания гостевой темы — сообщение привязывает
+    // аккаунту (иначе офлайн-письма с ответами ему не уйдут никогда)
+    r = await req('POST', '/api/site/login', { body: { email: 'site-client@example.com', password: 'secret123' } });
+    check('клиент снова вошёл (для линковки темы)', r.status === 200, String(r.status));
+    const SITE_TOK2 = r.data && r.data.token;
+    r = await req('POST', '/api/support/messages', {
+      headers: { 'X-Visitor-Token': VT, 'X-Site-Token': SITE_TOK2 },
+      body: { text: 'Я зарегистрировался, продолжаем здесь' },
+    });
+    check('сообщение принято, тема привязалась к аккаунту', r.status === 200, String(r.status));
+    r = await req('GET', '/api/support/threads/' + TID, { token: AT2 });
+    check('тема видна с email клиента (site_user_id проставлен)',
+      r.status === 200 && r.data.thread && r.data.thread.user_email === 'site-client@example.com',
+      JSON.stringify(r.data && r.data.thread).slice(0, 220));
+    r = await req('POST', '/api/site/logout', { token: SITE_TOK2 });
+    check('клиент вышел', r.status === 200, String(r.status));
+
     r = await req('GET', '/api/support/settings', { token: AT2 });
     check('настройки чата по умолчанию', r.status === 200 && !!r.data.hours && Array.isArray(r.data.rules)
       && r.data.llm_enabled === false, JSON.stringify(r.data).slice(0, 200));
