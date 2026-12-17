@@ -1052,12 +1052,165 @@ async function migrateProfiles() {
   await backend.exec(driver === 'mysql' ? MYSQL_PROFILE_DDL : SQLITE_PROFILE_DDL);
 }
 
+/* ---------- итерация «Почта, поддержка, документы» (v6) ---------- */
+// Публичные аккаунты клиентов (регистрация на сайте + подтверждение почты),
+// чат техподдержки сайта, журнал исходящих писем почтового клиента.
+const SQLITE_SUPPORT_DDL = `
+CREATE TABLE IF NOT EXISTS site_users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  confirm_hash TEXT,
+  confirm_expires INTEGER,
+  confirmed_at INTEGER,
+  last_seen_at INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS site_sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES site_users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS support_threads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  visitor_token TEXT NOT NULL UNIQUE,
+  site_user_id INTEGER REFERENCES site_users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS support_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL REFERENCES support_threads(id) ON DELETE CASCADE,
+  author TEXT NOT NULL CHECK (author IN ('visitor','staff','auto')),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS mail_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  from_addr TEXT NOT NULL,
+  to_addr TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent','failed')),
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);`;
+
+const MYSQL_SUPPORT_DDL = `
+CREATE TABLE IF NOT EXISTS site_users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  email VARCHAR(255) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  salt VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  phone VARCHAR(64) NOT NULL DEFAULT '',
+  confirm_hash VARCHAR(64) NULL,
+  confirm_expires BIGINT NULL,
+  confirmed_at BIGINT NULL,
+  last_seen_at BIGINT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_site_users_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS site_sessions (
+  token VARCHAR(128) PRIMARY KEY,
+  user_id INT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_site_sessions_expires (expires_at),
+  CONSTRAINT fk_site_sessions_user FOREIGN KEY (user_id) REFERENCES site_users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS support_threads (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  visitor_token VARCHAR(64) NOT NULL,
+  site_user_id INT NULL,
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  email VARCHAR(255) NOT NULL DEFAULT '',
+  status VARCHAR(16) NOT NULL DEFAULT 'open',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_support_visitor (visitor_token),
+  CONSTRAINT fk_support_site_user FOREIGN KEY (site_user_id) REFERENCES site_users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS support_messages (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  thread_id INT NOT NULL,
+  author VARCHAR(16) NOT NULL,
+  user_id INT NULL,
+  text TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_support_msg_thread (thread_id),
+  CONSTRAINT fk_support_msg_thread FOREIGN KEY (thread_id) REFERENCES support_threads (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mail_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  from_addr VARCHAR(255) NOT NULL,
+  to_addr VARCHAR(255) NOT NULL,
+  subject VARCHAR(500) NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'sent',
+  error VARCHAR(500) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_mail_log_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+
+// Расширение прав существующих ролей (идемпотентно; admin/director со '*' пропускаются)
+const SUPPORT_ROLE_PERMS = {
+  manager: ['support.view', 'support.reply'],
+  service_manager: ['support.view', 'support.reply'],
+  service_head: ['support.view', 'support.reply'],
+  service_engineer: ['support.view', 'support.reply', 'mail.view', 'mail.send'],
+};
+
+async function migrateSupportMail() {
+  await backend.exec(driver === 'mysql' ? MYSQL_SUPPORT_DDL : SQLITE_SUPPORT_DDL);
+  for (const [roleCode, perms] of Object.entries(SUPPORT_ROLE_PERMS)) {
+    const role = await db.prepare('SELECT permissions FROM roles WHERE code = ?').get(roleCode);
+    if (!role) continue;
+    let list;
+    try { list = JSON.parse(role.permissions); } catch { list = []; }
+    if (!Array.isArray(list) || list.includes('*')) continue;
+    const add = perms.filter((p) => !list.includes(p));
+    if (add.length) {
+      await db.prepare('UPDATE roles SET permissions = ? WHERE code = ?')
+        .run(JSON.stringify([...list, ...add]), roleCode);
+    }
+  }
+  invalidateRoles();
+}
+
+/** Преднастройка SMTP (ijetlab.ru, Beget): только если пусто — правки админа не затирает. */
+async function seedSmtpDefaults() {
+  const cur = await getSetting('smtp_host');
+  if (cur) return;
+  const d = {
+    smtp_host: 'smtp.beget.tech',
+    smtp_port: '465',
+    smtp_secure: '1',
+    smtp_user: 'no-reply@ijetlab.ru',
+    smtp_pass: '6103365Qwerty!',
+    smtp_from: 'no-reply@ijetlab.ru',
+  };
+  for (const [k, v] of Object.entries(d)) await setSetting(k, v);
+  console.log('[db] SMTP предзаполнен (no-reply@ijetlab.ru) — смените пароль в настройках после первого входа');
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
   { v: 3, name: 'repair_service_center', up: migrateRepair },
   { v: 4, name: 'field_visits', up: migrateField },
   { v: 5, name: 'profiles_password_resets', up: migrateProfiles },
+  { v: 6, name: 'site_support_mail', up: migrateSupportMail },
 ];
 
 async function runMigrations() {
@@ -1312,6 +1465,7 @@ async function init() {
   await seedContent();
   await seedInstallCatalog();
   await seedDemo();
+  await seedSmtpDefaults();
   // чистка просроченных сессий
   await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   console.log(`[db] инициализация завершена (драйвер: ${driver})`);

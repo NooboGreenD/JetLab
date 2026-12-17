@@ -1,0 +1,201 @@
+/* JetLab — виджет чата техподдержки на публичном сайте.
+   Тема создаётся анонимно (visitor_token в localStorage), затем привязывается
+   к аккаунту клиента при регистрации/входе. Офлайн-письма от поддержки уходят
+   только зарегистрированным клиентам (см. support-api). */
+(function () {
+  'use strict';
+
+  const LS_TOKEN = 'jetlab_support_token';
+  const $ = (s, r) => (r || document).querySelector(s);
+
+  let token = null;
+  try { token = localStorage.getItem(LS_TOKEN); } catch { /* ignore */ }
+  let threadId = null;
+  let pollTimer = null;
+  let currentName = '';
+
+  function toast(msg, isErr) {
+    const el = $('#siteToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('is-err', !!isErr);
+    el.hidden = false;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function fmtTime(s) {
+    if (!s) return '';
+    const d = new Date(String(s).replace(' ', 'T') + (String(s).length === 16 ? ':00' : ''));
+    if (isNaN(d)) return '';
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (token) headers.Authorization = 'Bearer ' + token;
+    // токен аккаунта клиента — тема привязывается к аккаунту (для офлайн-писем)
+    try {
+      const sess = JSON.parse(localStorage.getItem('jetlab_site_session') || 'null');
+      if (sess && sess.token) headers['X-Site-Token'] = sess.token;
+    } catch { /* ignore */ }
+    if (opts.body && typeof opts.body !== 'string') {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Ошибка запроса');
+    return data;
+  }
+
+  /* ---------- разметка ---------- */
+  const fab = document.createElement('button');
+  fab.type = 'button';
+  fab.className = 'chat-fab';
+  fab.setAttribute('aria-label', 'Чат с поддержкой');
+  fab.innerHTML = '<span class="chat-fab__icon" aria-hidden="true">💬</span><span class="chat-fab__label">Написать в поддержку</span>';
+  document.body.appendChild(fab);
+
+  const panel = document.createElement('div');
+  panel.className = 'chat-panel';
+  panel.hidden = true;
+  panel.innerHTML =
+    '<div class="chat-panel__head">' +
+    '  <div><b>Поддержка JetLab</b><div class="chat-panel__sub">Отвечаем в рабочее время</div></div>' +
+    '  <button type="button" class="chat-panel__close" aria-label="Закрыть чат">✕</button>' +
+    '</div>' +
+    '<form class="chat-meta" hidden>' +
+    '  <p class="chat-meta__hint">Опишите вопрос — ответим здесь же; зарегистрированным клиентам дублируем на почту.</p>' +
+    '  <label>Вопрос<textarea name="text" rows="3" minlength="2" placeholder="Что случилось с устройством?" required></textarea></label>' +
+    '  <label>Как к вам обращаться?<input name="name" maxlength="100" placeholder="Имя" required></label>' +
+    '  <label>Email (для уведомлений, необязательно)<input name="email" type="email" placeholder="you@example.com"></label>' +
+    '  <button class="btn btn--primary" type="submit">Начать чат</button>' +
+    '</form>' +
+    '<div class="chat-msgs" hidden></div>' +
+    '<form class="chat-reply" hidden>' +
+    '  <textarea name="body" rows="2" placeholder="Сообщение…" required></textarea>' +
+    '  <button class="btn btn--primary" type="submit">Отправить</button>' +
+    '</form>' +
+    '<div class="chat-panel__foot">Чат работает и без регистрации — но письма-уведомления уходят только клиентам с аккаунтом.</div>';
+  document.body.appendChild(panel);
+
+  const metaForm = $('.chat-meta', panel);
+  const msgsBox = $('.chat-msgs', panel);
+  const replyForm = $('.chat-reply', panel);
+  const closeBtn = $('.chat-panel__close', panel);
+
+  /* ---------- состояние/открытие ---------- */
+  function setOpen(v) {
+    panel.hidden = !v;
+    fab.classList.toggle('is-open', v);
+    if (v) {
+      ensureThread().catch(() => { /* показано внутри */ });
+      if (!pollTimer) pollTimer = setInterval(refresh, 15000);
+    } else if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+  fab.addEventListener('click', () => setOpen(panel.hidden));
+  closeBtn.addEventListener('click', () => setOpen(false));
+
+  window.jetlabSupport = { open: () => setOpen(true), close: () => setOpen(false) };
+
+  // ссылка из письма-ответа поддержки (/?thread=N) — открываем чат
+  try {
+    if (new URLSearchParams(location.search).get('thread')) setOpen(true);
+  } catch { /* ignore */ }
+
+  /* ---------- тема ---------- */
+  async function ensureThread() {
+    if (threadId) { await refresh(); return; }
+    if (token) {
+      try {
+        const res = await api('/api/support/thread');
+        threadId = res.thread.id;
+        currentName = res.thread.name || '';
+        render(res.messages || []);
+        return;
+      } catch {
+        token = null;
+        try { localStorage.removeItem(LS_TOKEN); } catch { /* ignore */ }
+      }
+    }
+    metaForm.hidden = false;
+    msgsBox.hidden = true;
+    replyForm.hidden = true;
+  }
+
+  metaForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(metaForm);
+    const btn = metaForm.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const res = await api('/api/support/start', {
+        method: 'POST',
+        body: { text: fd.get('text'), name: fd.get('name'), email: fd.get('email') },
+      });
+      token = res.visitor_token;
+      threadId = res.thread.id;
+      currentName = fd.get('name') || '';
+      try { localStorage.setItem(LS_TOKEN, token); } catch { /* ignore */ }
+      metaForm.hidden = true;
+      render(res.messages || []);
+      toast('Чат открыт — пишите!');
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  replyForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(replyForm);
+    const btn = replyForm.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const res = await api('/api/support/messages', { method: 'POST', body: { text: fd.get('body') } });
+      replyForm.querySelector('textarea').value = '';
+      render(res.messages || []);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function refresh() {
+    if (!threadId) return;
+    try {
+      const res = await api('/api/support/thread');
+      render(res.messages || []);
+    } catch { /* тихо: сеть/401 — при следующем открытии восстановится */ }
+  }
+
+  function render(msgs) {
+    msgsBox.hidden = false;
+    replyForm.hidden = false;
+    if (!msgs.length) {
+      msgsBox.innerHTML = '<div class="chat-msg chat-msg--auto"><div class="chat-msg__text">Здравствуйте! Опишите проблему — мы ответим здесь.</div></div>';
+      return;
+    }
+    msgsBox.innerHTML = msgs.map((m) => {
+      const mine = m.author === 'visitor';
+      const who = m.author === 'auto' ? 'Автоответчик'
+        : m.author === 'staff' ? (m.user_name || 'Поддержка')
+        : (currentName || 'Вы');
+      return '<div class="chat-msg' + (mine ? ' is-own' : '') + (m.author === 'auto' ? ' chat-msg--auto' : '') + '">' +
+        '<div class="chat-msg__meta">' + esc(who) + ' · ' + esc(fmtTime(m.created_at)) + '</div>' +
+        '<div class="chat-msg__text">' + esc(m.text || '') + '</div></div>';
+    }).join('');
+    msgsBox.scrollTop = msgsBox.scrollHeight;
+  }
+})();

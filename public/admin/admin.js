@@ -6,6 +6,7 @@
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const escAttr = (s) => esc(s);
 
   let token = localStorage.getItem('jetlab_token') || '';
   let content = null;   // контент сайта (рабочая копия)
@@ -297,6 +298,7 @@
     { id: 'repair', title: 'Ремонт', special: 'repair', subtitle: 'Сервисные заявки: оборудование, статусы, запчасти, акты' },
     { id: 'field', title: 'Выезды', special: 'field', subtitle: 'Выездные работы: адрес, статус, гео-отметки, мобильный PWA' },
     { id: 'chat', title: 'Чат', special: 'chat', subtitle: 'Внутренние сообщения сотрудников' },
+    { id: 'support', title: 'Поддержка', special: 'support', perm: 'support.view', subtitle: 'Чат техподдержки на сайте: темы, переписка, автоответчик' },
     { group: 'Монтаж' },
     { id: 'install', title: 'Проекты', special: 'install', subtitle: 'Монтажные объекты: видеонаблюдение и электромонтаж, сметы и прибыль' },
     { id: 'catalog', title: 'Справочник смет', special: 'catalog', subtitle: 'Типовые работы и материалы для быстрой сборки смет' },
@@ -306,6 +308,7 @@
     ...CONTENT_TABS.map((t) => ({ ...t, adminOnly: true, siteSection: true })),
     { group: 'Система' },
     { id: 'users', title: 'Сотрудники', special: 'users', adminOnly: true },
+    { id: 'mail', title: 'Почта', special: 'mail', perm: 'mail.view', subtitle: 'Исходящие письма: support, service, no-reply' },
     { id: 'audit', title: 'Журнал', special: 'audit', adminOnly: true },
     { id: 'access', title: 'Доступ', special: 'access' },
   ];
@@ -2256,6 +2259,14 @@
     card.innerHTML = '<div class="card__title">Роли и права</div>' +
       '<p class="roles-hint">Право — «модуль.действие». Звёздочка у роли означает полный доступ. ' +
       'Изменения применяются сразу на сервере и ограничивают API.</p>';
+    const roleActions = document.createElement('div');
+    roleActions.className = 'row-actions';
+    const newRoleBtn = document.createElement('button');
+    newRoleBtn.type = 'button';
+    newRoleBtn.className = 'btn btn--ghost';
+    newRoleBtn.textContent = '＋ Новая роль';
+    roleActions.appendChild(newRoleBtn);
+    card.appendChild(roleActions);
     const chips = document.createElement('div');
     chips.className = 'roles-chips';
     card.appendChild(chips);
@@ -2274,16 +2285,68 @@
 
     let current = roles.find((r) => r.code === 'manager') || roles[0] || null;
 
+    async function reload() {
+      try { renderRolesEditor(card, await api('/api/crm/roles')); }
+      catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    }
+
+    newRoleBtn.addEventListener('click', () => {
+      openModal('Новая роль (конфигурация прав)', (body) => {
+        const f = document.createElement('form');
+        f.innerHTML =
+          '<div class="grid-2">' +
+          '<label class="field"><span>Код (латиница, 3–32)</span><input name="code" pattern="[a-z][a-z0-9_]{2,31}" placeholder="my_role" required></label>' +
+          '<label class="field"><span>Название</span><input name="name" placeholder="Моя роль" required maxlength="100"></label>' +
+          '</div>' +
+          '<label class="field" style="margin-top:12px"><span>Описание</span><input name="description" maxlength="300" placeholder="Для чего эта роль"></label>' +
+          '<p class="roles-hint" style="margin-top:10px">Права задаются в матрице после создания — пока роль без единого права.</p>' +
+          '<div class="row-actions"><button class="btn btn--primary" type="submit">Создать роль</button></div>';
+        f.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(f);
+          try {
+            await api('/api/crm/roles', { method: 'POST', body: {
+              code: fd.get('code'), name: fd.get('name'), description: fd.get('description'),
+            } });
+            closeModal();
+            toast('Роль создана — отметьте её права в матрице');
+            reload();
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        body.appendChild(f);
+      });
+    });
+
     function draw() {
       chips.innerHTML = '';
       roles.forEach((r) => {
+        const cell = document.createElement('span');
+        cell.className = 'roles-chip-cell';
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'roles-chip' + (current && r.code === current.code ? ' is-active' : '');
         b.textContent = r.name;
         b.title = r.description || r.code;
         b.addEventListener('click', () => { current = r; saveBtn.hidden = true; draw(); });
-        chips.appendChild(b);
+        cell.appendChild(b);
+        if (!r.is_system) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'roles-chip-del';
+          del.textContent = '✕';
+          del.title = 'Удалить роль (нельзя, если к ней привязаны сотрудники)';
+          del.addEventListener('click', async () => {
+            if (!confirm('Удалить роль «' + r.name + '»?')) return;
+            try {
+              await api('/api/crm/roles/' + r.code, { method: 'DELETE' });
+              toast('Роль удалена');
+              if (current && current.code === r.code) current = null;
+              reload();
+            } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+          });
+          cell.appendChild(del);
+        }
+        chips.appendChild(cell);
       });
       wrap.innerHTML = '';
       if (!current) return;
@@ -2891,8 +2954,19 @@
 
       const actBtn = document.createElement('button');
       actBtn.className = 'btn btn--ghost';
-      actBtn.textContent = 'Акт работ (печать)';
-      actBtn.addEventListener('click', () => openRepairAct(order));
+      actBtn.textContent = 'Акт работ';
+      actBtn.title = 'Акт выполненных работ (печать)';
+      actBtn.addEventListener('click', () => openRepairDoc('act', order));
+      const billBtn = document.createElement('button');
+      billBtn.className = 'btn btn--ghost';
+      billBtn.textContent = 'Счёт';
+      billBtn.title = 'Счёт для юрлиц';
+      billBtn.addEventListener('click', () => openRepairDoc('bill', order));
+      const receiptBtn = document.createElement('button');
+      receiptBtn.className = 'btn btn--ghost';
+      receiptBtn.textContent = 'Чек';
+      receiptBtn.title = 'Товарный чек';
+      receiptBtn.addEventListener('click', () => openRepairDoc('receipt', order));
 
       const delBtn = document.createElement('button');
       delBtn.className = 'btn btn--danger';
@@ -2908,7 +2982,7 @@
         } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
       });
 
-      actions.append(saveBtn, actBtn, delBtn);
+      actions.append(saveBtn, actBtn, billBtn, receiptBtn, delBtn);
       if (!rights.update) { saveBtn.disabled = true; saveBtn.title = 'Нет прав на редактирование'; }
 
       drawParts(); drawTotal(); drawEvents();
@@ -3021,11 +3095,18 @@
   }
 
   /* ---------- акт выполненных работ (печать) ---------- */
-  function openRepairAct(order) {
-    const partsRows = (order.parts || []).map((p) =>
-      `<tr><td>${esc(p.name)}</td><td class="r">${esc(String(p.qty))}</td><td class="r">${esc(fmtMoney(p.price))}</td><td class="r">${esc(fmtMoney(p.qty * p.price))}</td></tr>`).join('');
-    const statusName = (repairStatusesCache.find((x) => x.code === order.status) || {}).name || order.status;
-    const html = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Акт ${esc(order.number)}</title><style>
+  /** Реквизиты организации для счетов/чеков (из настроек контента). */
+  function orgInfo() {
+    const st = (typeof content !== 'undefined' && content && content.settings) || {};
+    return {
+      name: st.siteName || 'JetLab',
+      address: st.address || '',
+      phone: st.phone || '',
+    };
+  }
+
+  function docCss() {
+    return `
       body{font-family:Arial,sans-serif;color:#111;margin:32px;font-size:14px}
       h1{font-size:20px;margin:0 0 4px} .muted{color:#555}
       table{width:100%;border-collapse:collapse;margin:14px 0}
@@ -3033,31 +3114,143 @@
       th{background:#f2f2f2} .r{text-align:right}
       .sign{display:flex;justify-content:space-between;margin-top:40px}
       .line{border-bottom:1px solid #333;width:200px;display:inline-block}
-      @media print{button{display:none}}
-    </style></head><body>
-      <div style="display:flex;justify-content:space-between">
-        <div><strong>JetLab</strong><div class="muted">Сервисный центр, Псков</div></div>
-        <div class="muted">${esc(new Date().toISOString().slice(0, 10))}</div>
-      </div>
+      .doc-head{display:flex;justify-content:space-between;margin-bottom:10px}
+      @media print{button{display:none}}`;
+  }
+
+  function docHead(order) {
+    const org = orgInfo();
+    return `<div class="doc-head">
+      <div><strong>${esc(org.name)}</strong><div class="muted">${esc(org.address)}${org.phone ? ' · ' + esc(org.phone) : ''}</div></div>
+      <div class="muted">${esc(new Date().toISOString().slice(0, 10))}</div>
+    </div>`;
+  }
+
+  function partsTableHtml(order, title) {
+    const rows = (order.parts || []).map((p) =>
+      `<tr><td>${esc(p.name)}</td><td class="r">${esc(String(p.qty))}</td><td class="r">${esc(fmtMoney(p.price))}</td><td class="r">${esc(fmtMoney(p.qty * p.price))}</td></tr>`).join('');
+    if (!rows) return '';
+    return `<table><thead><tr><th>${esc(title)}</th><th class="r">Кол-во</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  function buildRepairActHtml(order) {
+    const statusName = (repairStatusesCache.find((x) => x.code === order.status) || {}).name || order.status;
+    return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Акт ${esc(order.number)}</title><style>${docCss()}</style></head><body>
+      ${docHead(order)}
       <h1>АКТ ВЫПОЛНЕННЫХ РАБОТ № ${esc(order.number)}</h1>
       <div class="muted">Статус: ${esc(statusName)}${order.warranty_until ? ' · Гарантия до ' + esc(order.warranty_until) : ''}</div>
       <p><strong>Заказчик:</strong> ${esc(order.client_name)}${order.client_phone ? ', ' + esc(order.client_phone) : ''}</p>
       <p><strong>Изделие:</strong> ${esc([order.unit_type, order.manufacturer, order.model].filter(Boolean).join(' '))}${order.serial ? ', SN ' + esc(order.serial) : ''}</p>
       <p><strong>Заявленная неисправность:</strong> ${esc(order.complaint || '—')}</p>
       <p><strong>Выполненные работы:</strong> ${esc(order.diagnosis || '—')}</p>
-      ${partsRows ? `<table><thead><tr><th>Запчасти и материалы</th><th class="r">Кол-во</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead><tbody>${partsRows}</tbody></table>` : ''}
+      ${partsTableHtml(order, 'Запчасти и материалы')}
       <p style="text-align:right;font-size:16px"><strong>ИТОГО: ${esc(fmtMoney(order.price))}</strong>${order.price_approved ? ' <span class="muted">(согласовано с клиентом)</span>' : ''}</p>
       <div class="sign">
         <div>Исполнитель <span class="line">&nbsp;</span></div>
         <div>Заказчик <span class="line">&nbsp;</span></div>
       </div>
-      <button onclick="window.print()" style="margin-top:24px;padding:8px 16px">Печать</button>
     </body></html>`;
-    let w = null;
-    try { w = window.open('', '_blank'); } catch { w = null; }
-    if (!w) { toast('Разрешите всплывающие окна — акт откроется для печати', true); return; }
-    w.document.write(html);
-    w.document.close();
+  }
+
+  function buildRepairBillHtml(order) {
+    const unit = [order.unit_type, order.manufacturer, order.model].filter(Boolean).join(' ');
+    const worksRow = (order.diagnosis || order.complaint)
+      ? `<tr><td>Работы по ремонту: ${esc(order.diagnosis || order.complaint)}</td><td class="r">1</td><td class="r">${esc(fmtMoney(order.price))}</td><td class="r">${esc(fmtMoney(order.price))}</td></tr>`
+      : '';
+    const partsRows = (order.parts || []).map((p) =>
+      `<tr><td>${esc(p.name)}</td><td class="r">${esc(String(p.qty))}</td><td class="r">${esc(fmtMoney(p.price))}</td><td class="r">${esc(fmtMoney(p.qty * p.price))}</td></tr>`).join('');
+    const partsSum = (order.parts || []).reduce((a, p) => a + p.qty * p.price, 0);
+    const total = order.price + partsSum;
+    return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Счёт ${esc(order.number)}</title><style>${docCss()}</style></head><body>
+      ${docHead(order)}
+      <h1>СЧЁТ № ${esc(order.number)} от ${esc(new Date().toISOString().slice(0, 10))}</h1>
+      <p><strong>Поставщик:</strong> ${esc(orgInfo().name)}${orgInfo().address ? ', ' + esc(orgInfo().address) : ''}${orgInfo().phone ? ', тел. ' + esc(orgInfo().phone) : ''}</p>
+      <p><strong>Покупатель:</strong> ${esc(order.client_name)}${order.client_phone ? ', ' + esc(order.client_phone) : ''}</p>
+      <p><strong>Предмет:</strong> ремонт «${esc(unit || 'изделие')}», SN ${esc(order.serial || '—')}</p>
+      <table><thead><tr><th>Наименование</th><th class="r">Кол-во</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead>
+      <tbody>${worksRow}${partsRows}</tbody></table>
+      <p style="text-align:right;font-size:16px"><strong>Всего к оплате: ${esc(fmtMoney(total))}</strong></p>
+      <p class="muted">Оплата производится после согласования стоимости с заказчиком.</p>
+      <div class="sign">
+        <div>Руководитель <span class="line">&nbsp;</span></div>
+        <div>Бухгалтер <span class="line">&nbsp;</span></div>
+      </div>
+    </body></html>`;
+  }
+
+  function buildRepairReceiptHtml(order) {
+    const unit = [order.unit_type, order.manufacturer, order.model].filter(Boolean).join(' ');
+    const workRow = (order.diagnosis || order.complaint)
+      ? `<tr><td>Работа: ${esc(order.diagnosis || order.complaint)}</td><td class="r">${esc(fmtMoney(order.price))}</td></tr>`
+      : '';
+    const partRows = (order.parts || []).map((p) =>
+      `<tr><td>${esc(p.name)} × ${esc(String(p.qty))}</td><td class="r">${esc(fmtMoney(p.qty * p.price))}</td></tr>`).join('');
+    const partsSum = (order.parts || []).reduce((a, p) => a + p.qty * p.price, 0);
+    const total = order.price + partsSum;
+    return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Чек ${esc(order.number)}</title><style>${docCss()}</style></head><body>
+      ${docHead(order)}
+      <h1>ТОВАРНЫЙ ЧЕК № ${esc(order.number)}</h1>
+      <div class="muted">${esc(new Date().toISOString().slice(0, 10))} · Изделие: ${esc(unit || '—')}${order.serial ? ', SN ' + esc(order.serial) : ''}</div>
+      <p><strong>Покупатель:</strong> ${esc(order.client_name)}${order.client_phone ? ', ' + esc(order.client_phone) : ''}</p>
+      <table><thead><tr><th>Наименование</th><th class="r">Сумма</th></tr></thead>
+      <tbody>${workRow}${partRows}</tbody></table>
+      <p style="text-align:right;font-size:16px"><strong>ИТОГО: ${esc(fmtMoney(total))}</strong></p>
+      <p class="muted">Оплачено: ${esc(fmtMoney(total))} · Наличные/перевод</p>
+      <div class="sign">
+        <div>Продавец <span class="line">&nbsp;</span></div>
+        <div>Покупатель <span class="line">&nbsp;</span></div>
+      </div>
+    </body></html>`;
+  }
+
+  /** Документ в модалке с iframe (без window.open — не блокируется). */
+  function openDocModal(title, html) {
+    openModal(title, (body) => {
+      const frame = document.createElement('iframe');
+      frame.className = 'doc-frame';
+      frame.setAttribute('srcdoc', html);
+      body.appendChild(frame);
+      const row = document.createElement('div');
+      row.className = 'row-actions';
+      const printBtn = document.createElement('button');
+      printBtn.className = 'btn btn--primary';
+      printBtn.textContent = '🖨 Печать';
+      printBtn.addEventListener('click', () => {
+        try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+        catch { toast('Не удалось открыть окно печати', true); }
+      });
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'btn btn--ghost';
+      dlBtn.textContent = '⬇ Скачать HTML';
+      dlBtn.addEventListener('click', () => {
+        const blob = new Blob([html], { type: 'text/html' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (title || 'document') + '.html';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+      row.appendChild(printBtn);
+      row.appendChild(dlBtn);
+      body.appendChild(row);
+    });
+  }
+
+  const REPAIR_DOC_BUILDERS = {
+    act: buildRepairActHtml,
+    bill: buildRepairBillHtml,
+    receipt: buildRepairReceiptHtml,
+  };
+  const REPAIR_DOC_TITLES = {
+    act: (o) => 'Акт ' + o.number,
+    bill: (o) => 'Счёт ' + o.number,
+    receipt: (o) => 'Чек ' + o.number,
+  };
+
+  function openRepairDoc(type, order) {
+    const build = REPAIR_DOC_BUILDERS[type];
+    if (!build) return;
+    openDocModal(REPAIR_DOC_TITLES[type](order), build(order));
   }
 
   /* ======================= ВЫЕЗДНЫЕ РАБОТЫ (И2) ======================= */
@@ -3525,6 +3718,7 @@
      КАРКАС: вкладки, меню, вход
      ====================================================================== */
   function renderTab(tabId) {
+    if (supportPoll) { clearInterval(supportPoll); supportPoll = null; }
     const item = MENU.find((m) => m.id === tabId && !m.group);
     if (!item || (item.siteSection && siteHidden())) tabId = 'dashboard';
     activeTab = tabId;
@@ -3562,6 +3756,8 @@
         case 'tasks': renderTasks(body); break;
         case 'requests': renderRequestsTab(body); break;
         case 'chat': renderChatTab(body); break;
+        case 'support': renderSupportTab(body); break;
+        case 'mail': renderMailTab(body); break;
         case 'finance': renderFinanceTab(body); break;
         case 'repair': renderRepairTab(body); break;
         case 'field': renderFieldTab(body); break;
@@ -3647,6 +3843,7 @@
         return;
       }
       if (m.adminOnly && !isAdmin()) return;
+      if (m.perm && !userHasPerm(m.perm)) return;
       if (currentGroup && collapsed[currentGroup]) return; // группа свёрнута — пункты не показываем
       const b = document.createElement('button');
       b.type = 'button';
@@ -5229,6 +5426,318 @@
     });
   }
 
+  /* ================= ПОДДЕРЖКА: ЧАТ НА САЙТЕ ================= */
+  let supportPoll = null;
+
+  async function renderSupportTab(body) {
+    if (supportPoll) { clearInterval(supportPoll); supportPoll = null; }
+    body.innerHTML = '';
+
+    // --- карточка настроек чата и автоответчика ---
+    const setCard = document.createElement('div');
+    setCard.className = 'card';
+    setCard.innerHTML = '<div class="card__title">Настройки чата и автоответчика</div><p class="empty-note">Загрузка…</p>';
+    body.appendChild(setCard);
+    renderSupportSettings(setCard);
+
+    // --- темы и переписка ---
+    const grid = document.createElement('div');
+    grid.className = 'support-grid';
+    const listCard = document.createElement('div');
+    listCard.className = 'card support-list';
+    listCard.innerHTML = '<div class="card__title">Темы обращений</div>';
+    const convCard = document.createElement('div');
+    convCard.className = 'card support-conv';
+    convCard.innerHTML = '<div class="card__title">Переписка</div><p class="empty-note">Выберите тему слева</p>';
+    grid.appendChild(listCard);
+    grid.appendChild(convCard);
+    body.appendChild(grid);
+
+    const chips = document.createElement('div');
+    chips.className = 'filter-chips';
+    listCard.appendChild(chips);
+    const listBox = document.createElement('div');
+    listBox.className = 'support-threads';
+    listCard.appendChild(listBox);
+    let filter = 'open';
+    let currentId = null;
+    let current = null;
+    let threads = [];
+
+    const FILTERS = [
+      { id: 'open', label: 'Открытые' },
+      { id: 'closed', label: 'Закрытые' },
+      { id: 'all', label: 'Все' },
+    ];
+    FILTERS.forEach((f) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (filter === f.id ? ' is-active' : '');
+      b.textContent = f.label;
+      b.addEventListener('click', () => {
+        filter = f.id;
+        [...chips.children].forEach((c) => c.classList.toggle('is-active', c === b));
+        loadList();
+      });
+      chips.appendChild(b);
+    });
+
+    async function loadList(silent) {
+      try {
+        const res = await api('/api/support/threads' + (filter === 'all' ? '' : '?status=' + filter));
+        threads = res.threads || [];
+        drawList();
+        if (!silent && currentId && !threads.find((t) => t.id === currentId) && filter !== 'all') {
+          currentId = null; current = null; drawConv();
+        }
+      } catch (e) {
+        if (!silent && e.message !== 'unauthorized') listBox.innerHTML = '<p class="empty-note">Ошибка загрузки: ' + e.message + '</p>';
+      }
+    }
+
+    function drawList() {
+      listBox.innerHTML = '';
+      if (!threads.length) { listBox.innerHTML = '<p class="empty-note">Обращений нет</p>'; return; }
+      threads.forEach((t) => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'support-thread' + (currentId === t.id ? ' is-active' : '');
+        const unread = t.visitor_unread || 0;
+        row.innerHTML =
+          '<div class="support-thread__top"><span class="support-thread__who">' + esc(t.name || t.email || 'Гость #' + t.id) + '</span>' +
+          (unread > 0 ? '<span class="chip chip--new">Новые ' + unread + '</span>' : '') +
+          '<span class="support-thread__time">' + fmtDate(t.updated_at) + '</span></div>' +
+          '<div class="support-thread__last">' + esc(t.last_text || '') + '</div>';
+        row.addEventListener('click', () => { currentId = t.id; current = t; drawList(); loadThread(); });
+        listBox.appendChild(row);
+      });
+    }
+
+    let currentMsgs = [];
+    async function loadThread() {
+      if (!currentId) return;
+      try {
+        const res = await api('/api/support/threads/' + currentId);
+        current = res.thread;
+        currentMsgs = res.messages || [];
+        drawConv();
+      } catch (e) {
+        if (e.message !== 'unauthorized') toast('Не удалось открыть тему: ' + e.message, true);
+      }
+    }
+
+    function drawConv() {
+      convCard.innerHTML = '';
+      if (!current) { convCard.innerHTML = '<div class="card__title">Переписка</div><p class="empty-note">Выберите тему слева</p>'; return; }
+      const head = document.createElement('div');
+      head.className = 'support-conv__head';
+      const who = (current.site_user_id ? 'Клиент: ' : 'Гость: ') + (current.name || current.email || 'Гость');
+      head.innerHTML = '<div><b>' + esc(who) + '</b>' + (current.email ? ' · ' + esc(current.email) : '') +
+        (current.site_user_id ? ' <span class="chip">аккаунт сайта</span>' : ' <span class="chip">без аккаунта</span>') + '</div>';
+      const headActions = document.createElement('div');
+      headActions.className = 'row-actions';
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'btn btn--ghost';
+      refreshBtn.textContent = '⟳';
+      refreshBtn.title = 'Обновить';
+      refreshBtn.addEventListener('click', () => loadThread());
+      const statusBtn = document.createElement('button');
+      statusBtn.type = 'button';
+      statusBtn.className = 'btn btn--ghost';
+      statusBtn.textContent = current.status === 'closed' ? 'Открыть заново' : 'Закрыть тему';
+      statusBtn.addEventListener('click', async () => {
+        try {
+          await api('/api/support/threads/' + currentId + '/' + (current.status === 'closed' ? 'reopen' : 'close'), { method: 'POST' });
+          toast(current.status === 'closed' ? 'Тема открыта' : 'Тема закрыта');
+          loadThread(); loadList();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      headActions.appendChild(refreshBtn);
+      headActions.appendChild(statusBtn);
+      head.appendChild(headActions);
+      convCard.appendChild(head);
+
+      const msgs = document.createElement('div');
+      msgs.className = 'support-msgs';
+      currentMsgs.forEach((m) => {
+        const el = document.createElement('div');
+        const mine = m.author === 'staff' || m.author === 'auto';
+        el.className = 'support-msg' + (mine ? ' is-staff' : '');
+        const who2 = m.author === 'auto' ? 'Автоответчик'
+          : m.author === 'staff' ? (m.user_name || 'Поддержка')
+          : (current.name || 'Гость');
+        el.innerHTML = '<div class="support-msg__meta"><b>' + esc(who2) + '</b> · ' + fmtDate(m.created_at) + '</div>' +
+          '<div class="support-msg__text">' + esc(m.text || '') + '</div>';
+        msgs.appendChild(el);
+      });
+      convCard.appendChild(msgs);
+
+      const replyRow = document.createElement('form');
+      replyRow.className = 'support-reply';
+      replyRow.innerHTML =
+        '<textarea name="reply" rows="3" placeholder="Ответ клиенту… (если он офлайн и зарегистрирован — уйдёт письмом с support@)" required></textarea>' +
+        '<div class="row-actions"><button class="btn btn--primary" type="submit">Отправить ответ</button></div>';
+      replyRow.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(replyRow);
+        try {
+          const res = await api('/api/support/threads/' + currentId + '/messages', { method: 'POST', body: { text: fd.get('reply') } });
+          toast(res.emailed ? 'Ответ отправлен (и уведомление на почту)' : 'Ответ отправлен');
+          replyRow.querySelector('textarea').value = '';
+          loadThread(); loadList();
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      convCard.appendChild(replyRow);
+    }
+
+    await loadList();
+    supportPoll = setInterval(() => { loadList(true); if (currentId) loadThread(); }, 15000);
+  }
+
+  /* --- настройки чата/автоответчика (внутри вкладки «Поддержка») --- */
+  async function renderSupportSettings(card) {
+    let s;
+    try { s = await api('/api/support/settings'); }
+    catch (e) {
+      card.innerHTML = '<div class="card__title">Настройки чата и автоответчика</div>' +
+        '<p class="empty-note">' + (e.message === 'unauthorized' ? 'Нет доступа' : 'Ошибка: ' + esc(e.message)) + '</p>';
+      return;
+    }
+    card.innerHTML = '<div class="card__title">Настройки чата и автоответчика</div>';
+    const form = document.createElement('form');
+    const rules = Array.isArray(s.rules) && s.rules.length ? s.rules : [{ match: '', reply: '' }];
+    const ruleRowsHtml = () => rules.map((r) =>
+      '<div class="rule-row">' +
+      '<input class="rule-match" placeholder="Если клиент написал (фрагмент, без регистра)" value="' + escAttr(r.match || '') + '">' +
+      '<input class="rule-reply" placeholder="Тогда ответить…" value="' + escAttr(r.reply || '') + '">' +
+      '<button type="button" class="btn btn--ghost rule-del" title="Убрать правило">✕</button></div>').join('');
+    form.innerHTML =
+      '<div class="grid-2">' +
+      '<label class="field"><span>Приветствие (первый автоответ)</span><input name="greeting" value="' + escAttr(s.greeting || '') + '" placeholder="Здравствуйте! Мы на связи…"></label>' +
+      '<label class="field"><span>Часы работы (фолбэк автоответа)</span><input name="hours" value="' + escAttr(s.hours || '') + '" placeholder="Пн–Пт 9:00–18:00"></label>' +
+      '</div>' +
+      '<div class="field" style="margin-top:12px"><span>Правила автоответчика</span>' +
+      '<div class="rules-box">' + ruleRowsHtml() + '</div>' +
+      '<button type="button" class="btn btn--ghost rule-add">＋ Правило</button></div>' +
+      '<fieldset style="margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:12px">' +
+      '<legend style="font-size:13px;color:var(--muted)">ИИ-автоответчик (OpenAI-совместимый API, включается позже)</legend>' +
+      '<label class="check"><input type="checkbox" name="llm_enabled"' + (s.llm_enabled ? ' checked' : '') + '> Включить ИИ-ответы (правила имеют приоритет)</label>' +
+      '<div class="grid-2" style="margin-top:10px">' +
+      '<label class="field"><span>Base URL</span><input name="llm_base_url" value="' + escAttr(s.llm_base_url || '') + '" placeholder="https://api.openai.com/v1"></label>' +
+      '<label class="field"><span>Модель</span><input name="llm_model" value="' + escAttr(s.llm_model || '') + '" placeholder="gpt-4o-mini"></label>' +
+      '</div>' +
+      '<label class="field" style="margin-top:10px"><span>API-ключ' + (s.llm_key_set ? ' (уже сохранён — пусто = не менять)' : '') + '</span>' +
+      '<input name="llm_api_key" type="password" autocomplete="off" placeholder="' + (s.llm_key_set ? '••••••••' : 'sk-…') + '"></label>' +
+      '</fieldset>' +
+      '<div class="row-actions" style="margin-top:14px"><button class="btn btn--primary" type="submit">Сохранить настройки</button></div>';
+    card.appendChild(form);
+
+    const rulesBox = form.querySelector('.rules-box');
+    function collectRules() {
+      return [...rulesBox.querySelectorAll('.rule-row')].map((row) => ({
+        match: row.querySelector('.rule-match').value.trim(),
+        reply: row.querySelector('.rule-reply').value.trim(),
+      })).filter((r) => r.match && r.reply);
+    }
+    form.querySelector('.rule-add').addEventListener('click', () => {
+      const row = document.createElement('div');
+      row.className = 'rule-row';
+      row.innerHTML = '<input class="rule-match" placeholder="Если клиент написал (фрагмент, без регистра)">' +
+        '<input class="rule-reply" placeholder="Тогда ответить…">' +
+        '<button type="button" class="btn btn--ghost rule-del" title="Убрать правило">✕</button>';
+      rulesBox.appendChild(row);
+    });
+    rulesBox.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('.rule-del')) e.target.closest('.rule-row').remove();
+    });
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(form);
+      const body = {
+        greeting: fd.get('greeting'),
+        hours: fd.get('hours'),
+        rules: collectRules(),
+        llm_enabled: form.querySelector('[name=llm_enabled]').checked,
+        llm_base_url: fd.get('llm_base_url'),
+        llm_model: fd.get('llm_model'),
+        llm_api_key: fd.get('llm_api_key'),
+      };
+      try {
+        await api('/api/support/settings', { method: 'PUT', body });
+        toast('Настройки чата сохранены');
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    });
+  }
+
+  /* ================= ПОЧТА: ИСХОДЯЩИЕ ================= */
+  async function renderMailTab(body) {
+    body.innerHTML = '';
+    // --- новое письмо ---
+    const compose = document.createElement('div');
+    compose.className = 'card';
+    compose.innerHTML = '<div class="card__title">Новое письмо</div>';
+    const form = document.createElement('form');
+    form.innerHTML =
+      '<div class="grid-2">' +
+      '<label class="field"><span>От кого</span><select name="from"></select></label>' +
+      '<label class="field"><span>Кому</span><input name="to" type="email" placeholder="client@example.com" required></label>' +
+      '</div>' +
+      '<label class="field" style="margin-top:12px"><span>Тема</span><input name="subject" required maxlength="300"></label>' +
+      '<label class="field" style="margin-top:12px"><span>Текст письма</span><textarea name="body" rows="8" required></textarea></label>' +
+      '<div class="row-actions"><button class="btn btn--primary" type="submit">Отправить</button></div>';
+    compose.appendChild(form);
+    body.appendChild(compose);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api('/api/mail/send', { method: 'POST', body: {
+          from: fd.get('from'), to: fd.get('to'), subject: fd.get('subject'), body: fd.get('body'),
+        } });
+        toast('Письмо отправлено — запись в журнале');
+        form.querySelector('[name=to]').value = '';
+        form.querySelector('[name=subject]').value = '';
+        form.querySelector('[name=body]').value = '';
+        loadLog();
+      } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+    });
+
+    // --- журнал ---
+    const logCard = document.createElement('div');
+    logCard.className = 'card';
+    logCard.innerHTML = '<div class="card__title">Журнал исходящих</div><p class="empty-note">Загрузка…</p>';
+    body.appendChild(logCard);
+
+    async function loadLog() {
+      try {
+        const res = await api('/api/mail/log');
+        const fromSel = form.querySelector('[name=from]');
+        fromSel.innerHTML = '';
+        (res.from || []).forEach((f) => {
+          const o = document.createElement('option');
+          o.value = f; o.textContent = f;
+          fromSel.appendChild(o);
+        });
+        const rows = res.log || [];
+        if (!rows.length) { logCard.innerHTML = '<div class="card__title">Журнал исходящих</div><p class="empty-note">Писем пока нет</p>'; return; }
+        logCard.innerHTML = '<div class="card__title">Журнал исходящих</div>' +
+          '<div class="table-wrap"><table class="table"><thead><tr>' +
+          '<th>Дата</th><th>От</th><th>Кому</th><th>Тема</th><th>Статус</th><th>Ошибка</th></tr></thead><tbody>' +
+          rows.map((r) =>
+            '<tr><td>' + fmtDate(r.created_at) + '</td><td>' + esc(r.from_addr) + '</td><td>' + esc(r.to_addr) + '</td>' +
+            '<td>' + esc(r.subject) + '</td>' +
+            '<td>' + (r.status === 'sent' ? '<span class="chip">отправлено</span>' : '<span class="chip chip--new">ошибка</span>') + '</td>' +
+            '<td class="muted">' + esc(r.error || '—') + '</td></tr>').join('') +
+          '</tbody></table></div>';
+      } catch (e) {
+        logCard.innerHTML = '<div class="card__title">Журнал исходящих</div>' +
+          '<p class="empty-note">' + (e.message === 'unauthorized' ? 'Нет доступа' : 'Ошибка: ' + esc(e.message)) + '</p>';
+      }
+    }
+    await loadLog();
+  }
+
   async function renderChatTab(body) {
     body.innerHTML = '';
     const chat = state.chat;
@@ -5639,6 +6148,15 @@
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
 
+  /** Есть ли у текущего пользователя право (меню, вкладки, ссылки). */
+  function userHasPerm(perm) {
+    const u = state.user;
+    if (!u) return false;
+    const perms = u.permissions;
+    if (!Array.isArray(perms)) return u.role === 'admin';
+    return perms.includes('*') || perms.includes(perm);
+  }
+
   /** Аватар и имя в чипе топбара (после входа и после правок профиля). */
   function renderTopbarUser() {
     const u = state.user;
@@ -5660,15 +6178,10 @@
       }
     }
     // ссылки меню — строго по правам: «Админ-панель» (dashboard.view), «CRM» (crm.view)
-    const hasPerm = (perm) => {
-      const perms = u.permissions;
-      if (!Array.isArray(perms)) return u.role === 'admin';
-      return perms.includes('*') || perms.includes(perm);
-    };
     const mAdmin = $('#menuAdmin');
     const mCrm = $('#menuCrm');
-    if (mAdmin) mAdmin.hidden = !hasPerm('dashboard.view');
-    if (mCrm) mCrm.hidden = !hasPerm('crm.view');
+    if (mAdmin) mAdmin.hidden = !userHasPerm('dashboard.view');
+    if (mCrm) mCrm.hidden = !userHasPerm('crm.view');
   }
 
   /** Привязка выпадающего меню профиля в топбаре. */

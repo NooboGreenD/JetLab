@@ -211,6 +211,17 @@ storekeeper, accountant) + легаси-роль `manager` для действу
 - **Права**: `GET/PUT /api/admin/settings/smtp`, `POST /api/admin/settings/smtp/test`, `POST /api/crm/users/:id/send-reset` — под `requirePerm('staff','manage')`; профиль и аватар — только `requireAuth` (собственные данные).
 - **Миграция v5** `profiles_password_resets`: `users.email`, `users.avatar`, таблицы `password_resets` и `settings`.
 
+## 3в. Чат поддержки, почта и документы (задача 5)
+
+- **Чат техподдержки на публичном сайте** (`support-api.js`, виджет `public/js/support.js`): плавающая кнопка + панель, тема создаётся анонимно (`visitor_token` в localStorage), лимиты 20/час на IP и на тему. Эндпоинты: `POST /api/support/start` (текст ≥2 символов → приветствие автоответчика), `GET /api/support/thread`, `POST /api/support/messages` (заголовок `X-Visitor-Token`). Сотрудники: `GET /threads[?status=]` (+`visitor_unread` — считаются только ответы оператора), `GET/POST /threads/:id/messages`, `close|reopen` — под `support.view`/`support.reply`.
+- **Автоответчик**: правила (`support_rules`, regex по тексту) → ИИ (поля `llm_*`: enabled/base_url/model/api_key, OpenAI-совместимый `chat/completions`, таймаут 8 с) → фолбэк с часами работы. Настройки `GET/PUT /api/support/settings`: ключ маскируется (`llm_key_set`, пустое значение не перезаписывает).
+- **Аккаунты клиентов сайта** (`server.js`, `public/js/account.js`): публичная регистрация/вход на главной (`#accountBtn`), подтверждение почты письмом с `no-reply@` (фолбэк — `confirm_url` в ответе регистрации; `resend` ссылку не отдаёт). Таблицы `site_users`/`site_sessions` (30 дней), вход с подтверждением → 403 без. Чат привязывается к аккаунту через `X-Site-Token` — это включает офлайн-письма.
+- **Правило офлайн-ответа**: письмо с `support@` уходит ТОЛЬКО если тема привязана к зарегистрированному клиенту, у которого `last_seen_at` старше 5 минут; гостям — никогда. Каждая попытка пишется в `mail_log`.
+- **Почтовый клиент в админке** (вкладка «Почта», права `mail.view/mail.send`): отправка с адресов `no-reply@ / support@ / service@ / info@` (валидация from-списка) + журнал исходящих (`GET /api/mail/log`, `POST /api/mail/send`). SMTP по умолчанию засеян настройками Beget (`smtp.beget.tech:465`, `no-reply@ijetlab.ru`) — сид заполняет только пустые значения и не затирает правки админа.
+- **Создание ролей**: `POST /api/crm/roles` (код 3–32, латиница, без дублей) и `DELETE /roles/:code` (не system, без привязанных сотрудников) под `staff.manage`; в UI — кнопка «＋ Новая роль» и ✕ на кастомных чипах во вкладке «Доступ».
+- **Документы ремонта** (фикс попап-блокера): «Акт работ / Счёт / Чек» в карточке заказа открываются в модалке с `<iframe srcdoc>` и кнопками «Печать» (`iframe.contentWindow.print()`) и «Скачать HTML» — без `window.open`. Счёт для юрлиц (реквизиты из настроек контента) и товарный чек (работы + запчасти).
+- **Права**: `PERM_MATRIX` — 15 модулей (+`support`, +`mail`); `service_engineer` получает `support.*`+`mail.*`, `service_manager` — `support.*`; пункт «Почта» в меню виден только при `mail.view` (фильтр `perm` в боковом меню).
+
 ## 4. План развития (roadmap)
 
 **Выполнено:**

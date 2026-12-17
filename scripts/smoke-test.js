@@ -70,9 +70,31 @@ async function testMainPage() {
   };
   window.fetch = makeFetch({ '/api/content': { body: content } });
   window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'main.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'account.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'support.js'), 'utf8'));
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   await wait(120);
   const d = window.document;
+
+  // вход/регистрация и чат поддержки (задача 5)
+  check('шапка: кнопка «Вход»', (d.querySelector('#accountBtn') || {}).textContent === 'Вход');
+  check('чат: плавающая кнопка «Написать в поддержку»', !!d.querySelector('.chat-fab'));
+  d.querySelector('#accountBtn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('вход: модалка с вкладками Вход/Регистрация',
+    !!d.querySelector('#siteModalRoot') && !d.querySelector('#siteModalRoot').hidden
+    && d.querySelectorAll('.site-tab').length === 2
+    && !!d.querySelector('#siteModalRoot input[type="email"]'));
+  d.querySelector('.site-modal__close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(20);
+  check('вход: модалка закрывается', d.querySelector('#siteModalRoot').hidden);
+  d.querySelector('.chat-fab').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  check('чат: панель открылась, форма старта темы',
+    !d.querySelector('.chat-panel').hidden && !d.querySelector('.chat-meta').hidden);
+  d.querySelector('.chat-panel__close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(20);
+  check('чат: панель закрывается', d.querySelector('.chat-panel').hidden);
 
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
   check('логотип в герое', d.querySelector('.hero__logo-text').textContent === 'JetLab');
@@ -236,6 +258,42 @@ async function testAdmin() {
       engineers: [{ id: 2, username: 'manager', full_name: 'Менеджер' }],
       rights: { create: true, update: true, delete: false },
     } },
+    '/api/repair/orders/1': { body: {
+      id: 1, number: 'Р-0001', client_id: 1, client_name: 'Интегро Клиент', client_phone: '',
+      deal_id: null, unit_type: 'Принтер', manufacturer: 'HP', model: 'LaserJet M404',
+      serial: 'SN-9', complaint: 'Не печатает', diagnosis: 'Заменён картридж', engineer_id: null, engineer_name: null,
+      status: 'new', price: 4500, price_approved: 1, due_date: null, warranty_until: null,
+      created_at: '2026-11-30 10:00:00', updated_at: '2026-11-30 10:00:00', closed_at: null,
+      parts: [{ name: 'Картридж CF259X', qty: 1, price: 3500 }], events: [], parts_total: 3500,
+      rights: { create: true, update: true, delete: true },
+    } },
+    '/api/support/threads/1': { body: {
+      thread: {
+        id: 1, status: 'open', name: 'Гость Чата', email: 'guest@example.com',
+        site_user_id: null, created_at: '2026-11-30 11:00:00', updated_at: '2026-11-30 11:01:00',
+        user_name: null, user_email: null, last_seen_at: null,
+      },
+      messages: [
+        { id: 1, author: 'visitor', text: 'Не включается принтер', created_at: '2026-11-30 11:00:00', user_name: '' },
+        { id: 2, author: 'auto', text: 'Здравствуйте! Мы на связи.', created_at: '2026-11-30 11:00:30', user_name: 'Автоответчик' },
+        { id: 3, author: 'staff', text: 'Опишите модель устройства.', created_at: '2026-11-30 11:01:00', user_name: 'Администратор' },
+      ],
+    } },
+    '/api/support/threads': { body: { threads: [{
+      id: 1, status: 'open', name: 'Гость Чата', email: 'guest@example.com',
+      site_user_id: null, visitor_unread: 2, messages_count: 3,
+      last_text: 'Не включается принтер', updated_at: '2026-11-30 11:01:00',
+      user_name: null, user_email: null,
+    }] } },
+    '/api/support/settings': { body: {
+      greeting: 'Здравствуйте! Мы на связи.', hours: 'Пн–Пт 9:00–18:00', rules: [],
+      llm_enabled: false, llm_base_url: 'https://api.openai.com/v1', llm_model: '', llm_key_set: false,
+    } },
+    '/api/mail/log': { body: {
+      log: [{ id: 1, created_at: '2026-11-30 11:00:00', from_addr: 'support@ijetlab.ru',
+        to_addr: 'client@example.com', subject: 'Заказ готов', status: 'sent', error: '', sender: 'Администратор' }],
+      from: ['no-reply@ijetlab.ru', 'support@ijetlab.ru', 'service@ijetlab.ru', 'info@ijetlab.ru'],
+    } },
     '/api/repair/orders': { body: {
       orders: [{
         id: 1, number: 'Р-0001', client_id: 1, client_name: 'Интегро Клиент', client_phone: '',
@@ -355,7 +413,7 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (22)', navCount === 22);
+  check('боковое меню: ' + navCount + ' пунктов (24)', navCount === 24);
   check('группы меню: CRM / Монтаж / Финансы / Сайт / Система',
     [...d.querySelectorAll('.sidebar__group')].map((g) => g.textContent).join(',') === 'CRM,Монтаж,Финансы,Сайт,Система');
   check('бейдж заявок = 1', d.querySelector('#badgeRequests') && d.querySelector('#badgeRequests').textContent === '1');
@@ -387,6 +445,33 @@ async function testAdmin() {
   check('вкладок «Отзывы» и «Вопросы» нет',
     ![...d.querySelectorAll('.nav-item')].some((b) => /Отзыв|Вопрос/.test(b.textContent)));
 
+  // поддержка (чат сайта) и почта — новые разделы (задача 5)
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'support').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(140);
+  check('поддержка: вкладка открывается',
+    /Настройки чата и автоответчика/.test((d.querySelector('#tabBody') || {}).textContent || ''));
+  check('поддержка: темы + правила автоответчика + LLM-задел',
+    !!d.querySelector('.support-threads .support-thread')
+    && !!d.querySelector('.rules-box')
+    && /ИИ-автоответчик/.test((d.querySelector('#tabBody') || {}).textContent || ''),
+    'threads=' + d.querySelectorAll('.support-thread').length
+    + ' rules=' + !!d.querySelector('.rules-box')
+    + ' txt=' + ((d.querySelector('#tabBody') || {}).textContent || '').slice(0, 600));
+  d.querySelector('.support-thread').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(90);
+  check('поддержка: переписка и поле ответа', !!d.querySelector('.support-msg') && !!d.querySelector('.support-reply'));
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'mail').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(140);
+  check('почта: отправка + журнал исходящих',
+    /Новое письмо/.test((d.querySelector('#tabBody') || {}).textContent || '')
+    && /Журнал исходящих/.test((d.querySelector('#tabBody') || {}).textContent || ''));
+  check('почта: from-list (4 адреса)',
+    d.querySelectorAll('#tabBody [name=from] option').length === 4,
+    `got ${d.querySelectorAll('#tabBody [name=from] option').length}`);
+  // вернуться на дашборд для последующих проверок
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'dashboard').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+
   // переключатель тем: тёмная по умолчанию, светлая — как на сайте
   check('переключатель темы в шапке', !!d.querySelector('#themeSwitch')
     && d.querySelectorAll('.theme-switch__btn').length === 2);
@@ -407,14 +492,14 @@ async function testAdmin() {
     await wait(30);
   };
   await clickGroup('CRM');
-  check('группа CRM свёрнута: 14 пунктов (8 скрыто)', d.querySelectorAll('.nav-item').length === 14,
+  check('группа CRM свёрнута: 15 пунктов (9 скрыто)', d.querySelectorAll('.nav-item').length === 15,
     `got ${d.querySelectorAll('.nav-item').length}`);
   check('состояние группы в localStorage',
     (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта: 22 пункта', d.querySelectorAll('.nav-item').length === 22,
+  check('группа CRM раскрыта: 24 пункта', d.querySelectorAll('.nav-item').length === 24,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
@@ -496,6 +581,8 @@ async function testAdmin() {
     d.querySelectorAll('.roles-chip').length === 3
     && d.querySelectorAll('.roles-matrix input[type="checkbox"]').length === 5,
     `chips=${d.querySelectorAll('.roles-chip').length} cb=${d.querySelectorAll('.roles-matrix input[type="checkbox"]').length}`);
+  check('доступ: кнопка «Новая роль»',
+    [...d.querySelectorAll('.roles-card .btn')].some((b) => b.textContent.includes('Новая роль')));
 
   // сервисный центр: экран «Ремонт»
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'repair').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -508,6 +595,24 @@ async function testAdmin() {
   check('ремонт: кнопки «Новый ремонт» и «Статусы»',
     [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Новый ремонт'))
     && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Статусы')));
+
+  // документы: Акт/Счёт/Чек — модалка с iframe (фикс попап-блокера)
+  d.querySelector('#tabBody .table tbody tr').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(160);
+  const docBtns = [...d.querySelectorAll('#modalRoot .btn')].map((b) => b.textContent);
+  check('ремонт: кнопки Акт работ / Счёт / Чек',
+    docBtns.includes('Акт работ') && docBtns.includes('Счёт') && docBtns.includes('Чек'),
+    docBtns.join('|'));
+  [...d.querySelectorAll('#modalRoot .btn')].find((b) => b.textContent === 'Акт работ')
+    .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(70);
+  const docFrame = d.querySelector('#modalRoot .doc-frame');
+  check('ремонт: акт в модалке (iframe srcdoc, без window.open)',
+    !!docFrame && (docFrame.getAttribute('srcdoc') || '').includes('АКТ ВЫПОЛНЕННЫХ РАБОТ'));
+  const docOv = d.querySelector('#modalRoot .modal-overlay');
+  docOv.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  docOv.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(50);
 
   // === окно ремонта: устойчивость к Esc / перетаскиванию + черновик ===
   const rNewBtn = [...d.querySelectorAll('#app button')].find((b) => b.textContent === '+ Новый ремонт');
@@ -708,7 +813,9 @@ async function testAdmin() {
   const mgrDom = new JSDOM(html, { url: 'http://localhost/admin/', runScripts: 'outside-only', pretendToBeVisual: true });
   const mw = mgrDom.window;
   mw.confirm = () => true;
-  const MGR = { id: 2, username: 'manager', role: 'manager', full_name: 'Менеджер' };
+  const MGR = { id: 2, username: 'manager', role: 'manager', full_name: 'Менеджер',
+    permissions: ['dashboard.view', 'crm.view', 'repair.view', 'field.view', 'install.view',
+      'finance.view', 'support.view', 'support.reply'] };
   mw.fetch = makeFetch({
     '/api/auth/login': { body: { token: 'tok', user: MGR } },
     '/api/auth/me': { body: MGR },
@@ -724,7 +831,8 @@ async function testAdmin() {
   mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
   await wait(150);
   const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
-  check('менеджер: CRM + Ремонт + Выезды + Чат + Монтаж + Финансы + Доступ (12 пунктов)', mNav.length === 12, `got ${mNav.length}`);
+  check('менеджер: CRM + Ремонт + Выезды + Чат + Монтаж + Финансы + Поддержка + Доступ (13 пунктов)', mNav.length === 13, `got ${mNav.length}`);
+  check('менеджер: Поддержка видна, Почта скрыта (нет mail.*)', mNav.includes('support') && !mNav.includes('mail'));
   check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
   check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
 }

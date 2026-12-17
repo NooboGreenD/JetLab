@@ -44,7 +44,7 @@ async function getSmtpPublic() {
 }
 
 /** Отправка письма. { ok:true } | { ok:false, reason:'not_configured'|'send_failed', error? }. */
-async function sendMail({ to, subject, html, text }) {
+async function sendMail({ to, subject, html, text, from }) {
   const cfg = await getSmtpConfig();
   if (!cfg.configured) return { ok: false, reason: 'not_configured' };
   let nodemailer;
@@ -59,7 +59,7 @@ async function sendMail({ to, subject, html, text }) {
     socketTimeout: 12000,
   });
   try {
-    await transport.sendMail({ from: cfg.smtp_from, to, subject, html, text });
+    await transport.sendMail({ from: from || cfg.smtp_from, to, subject, html, text });
     return { ok: true };
   } catch (e) {
     return { ok: false, reason: 'send_failed', error: e.message || String(e) };

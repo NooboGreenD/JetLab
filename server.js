@@ -16,6 +16,7 @@ const repairRouter = require('./repair-api');
 const fieldRouter = require('./field-api');
 const chatRouter = require('./chat-api');
 const { requirePerm, parsePerms } = require('./permissions');
+const supportRouter = require('./support-api').router;
 const {
   getSmtpPublic, saveSmtpConfig, sendMail,
   resetUrl, makeResetToken, createResetRecord, findResetRecord, markResetUsed,
@@ -357,6 +358,200 @@ app.post('/api/admin/settings/smtp/test', ah(requireAuth), requirePerm('staff', 
   res.json({ ok: true });
 }));
 
+/* ---------- публичные аккаунты клиентов (сайт) ---------- */
+const SITE_SESSION_TTL_MS = 30 * 86400000; // 30 дней
+const siteLoginFails = makeWindowCounter(5 * 60 * 1000, 10);
+const siteRegisterLimit = makeWindowCounter(60 * 60 * 1000, 10);
+
+function siteTokenNew() { return crypto.randomBytes(32).toString('base64url'); }
+function sha256hex(v) { return crypto.createHash('sha256').update(String(v)).digest('hex'); }
+function siteUserPub(u) {
+  return { id: u.id, email: u.email, name: u.name, phone: u.phone, confirmed: !!u.confirmed_at };
+}
+function absUrl(req, p) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  return `${proto}://${req.headers.host}${p}`;
+}
+function escHtml(v) {
+  return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function siteAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return res.status(401).json({ error: 'Требуется вход' });
+  const row = await db.prepare(`
+    SELECT s.token, s.expires_at, u.* FROM site_sessions s
+    JOIN site_users u ON u.id = s.user_id WHERE s.token = ?`).get(token);
+  if (!row || row.expires_at < Date.now()) {
+    if (row) await db.prepare('DELETE FROM site_sessions WHERE token = ?').run(token);
+    return res.status(401).json({ error: 'Сессия истекла' });
+  }
+  // last_seen — питает правило «офлайн-ответ только зарегистрированным»
+  if (!row.last_seen_at || Date.now() - row.last_seen_at > 60000) {
+    await db.prepare('UPDATE site_users SET last_seen_at = ? WHERE id = ?').run(Date.now(), row.id);
+  }
+  req.siteUser = row;
+  next();
+}
+
+app.post('/api/site/register', ah(async (req, res) => {
+  const b = req.body || {};
+  const key = `${req.ip}`;
+  if (siteRegisterLimit.over(key)) return res.status(429).json({ error: 'Слишком много попыток — попробуйте позже' });
+  siteRegisterLimit.hit(key);
+  const email = String(b.email || '').trim().toLowerCase();
+  const password = String(b.password || '');
+  const name = String(b.name || '').trim().slice(0, 100);
+  const phone = String(b.phone || '').trim().slice(0, 30);
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Укажите корректный email' });
+  if (password.length < 6) return res.status(400).json({ error: 'Пароль — минимум 6 символов' });
+  if (await db.prepare('SELECT id FROM site_users WHERE email = ?').get(email)) {
+    return res.status(400).json({ error: 'Такая почта уже зарегистрирована — войдите' });
+  }
+  const { salt, hash } = makePassword(password);
+  const confirm = siteTokenNew();
+  const r = await db.prepare(`
+    INSERT INTO site_users (email, password_hash, salt, name, phone, confirm_hash, confirm_expires)
+    VALUES (?,?,?,?,?,?,?)`)
+    .run(email, hash, salt, name, phone, sha256hex(confirm), Date.now() + 24 * 60 * 60 * 1000);
+  await audit(null, 'site.register', 'site_user', r.lastInsertRowid, email);
+  const url = absUrl(req, '/?confirm=' + encodeURIComponent(confirm));
+  const smtp = await getSmtpPublic();
+  let sent = { ok: false, reason: 'not_configured' };
+  if (smtp.configured) {
+    sent = await sendMail({
+      to: email,
+      subject: 'Подтверждение аккаунта — JetLab',
+      html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto">
+  <h2>Подтверждение аккаунта</h2>
+  <p>${name ? escHtml(name) + ', п' : 'П'}одтвердите вашу почту для входа в личный кабинет JetLab.</p>
+  <p style="text-align:center;margin:22px 0">
+    <a href="${url}" style="background:#2f6bff;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Подтвердить аккаунт</a>
+  </p>
+  <p style="color:#666;font-size:13px">Ссылка действует 24 часа. Если вы не регистрировались — проигнорируйте письмо.</p>
+</div>`,
+      text: `Подтвердите аккаунт: ${url}`,
+    });
+  }
+  // Ссылка возвращается всегда: подтверждение работает и без письма (фолбэк),
+  // как при сбросе пароля в админке.
+  res.json({
+    ok: true,
+    confirm_url: url,
+    message: sent.ok ? 'Письмо подтверждения отправлено — проверьте почту'
+      : 'Письмо не отправилось — подтвердите аккаунт по ссылке',
+  });
+}));
+
+app.post('/api/site/confirm', ah(async (req, res) => {
+  const token = String((req.body || {}).token || '');
+  if (!token) return res.status(400).json({ error: 'Нет токена подтверждения' });
+  const user = await db.prepare('SELECT * FROM site_users WHERE confirm_hash = ?').get(sha256hex(token));
+  if (!user || user.confirmed_at || !user.confirm_expires || user.confirm_expires < Date.now()) {
+    return res.status(400).json({ error: 'Ссылка недействительна или устарела' });
+  }
+  await db.prepare('UPDATE site_users SET confirmed_at = ?, confirm_hash = NULL, confirm_expires = NULL, last_seen_at = ? WHERE id = ?')
+    .run(Date.now(), Date.now(), user.id);
+  await audit(null, 'site.confirm', 'site_user', user.id, user.email);
+  res.json({ ok: true, message: 'Аккаунт подтверждён — войдите' });
+}));
+
+app.post('/api/site/resend-confirm', ah(async (req, res) => {
+  const email = String((req.body || {}).email || '').trim().toLowerCase();
+  const key = `${req.ip}|${email}`;
+  if (siteRegisterLimit.over(key)) return res.status(429).json({ error: 'Слишком много попыток — попробуйте позже' });
+  siteRegisterLimit.hit(key);
+  const user = await db.prepare('SELECT * FROM site_users WHERE email = ?').get(email);
+  const smtp = await getSmtpPublic();
+  // generic-ответ без токена: адрес не подтверждён — ссылку НЕ выдаём
+  // (иначе подтвердить чужой аккаунт смог бы кто угодно)
+  const generic = { ok: true, message: 'Если аккаунт не подтверждён — письмо отправлено' };
+  if (!user || user.confirmed_at || !smtp.configured) return res.json(generic);
+  const confirm = siteTokenNew();
+  await db.prepare('UPDATE site_users SET confirm_hash = ?, confirm_expires = ? WHERE id = ?')
+    .run(sha256hex(confirm), Date.now() + 24 * 60 * 60 * 1000, user.id);
+  const url = absUrl(req, '/?confirm=' + encodeURIComponent(confirm));
+  await sendMail({
+    to: user.email,
+    subject: 'Подтверждение аккаунта — JetLab',
+    html: `<p>Подтвердите аккаунт: <a href="${url}">${url}</a></p>`,
+    text: `Подтвердите аккаунт: ${url}`,
+  });
+  res.json(generic);
+}));
+
+app.post('/api/site/login', ah(async (req, res) => {
+  const b = req.body || {};
+  const email = String(b.email || '').trim().toLowerCase();
+  const key = `${req.ip}|${email}`;
+  if (siteLoginFails.over(key)) {
+    return res.status(429).json({ error: 'Слишком много попыток — попробуйте через 5 минут' });
+  }
+  const user = await db.prepare('SELECT * FROM site_users WHERE email = ?').get(email);
+  if (!user || !verifyPassword(String(b.password || ''), user)) {
+    siteLoginFails.hit(key);
+    return res.status(401).json({ error: 'Неверная почта или пароль' });
+  }
+  if (!user.confirmed_at) {
+    siteLoginFails.hit(key);
+    return res.status(403).json({ error: 'Аккаунт не подтверждён — проверьте почту' });
+  }
+  siteLoginFails.reset(key);
+  const token = siteTokenNew();
+  await db.prepare('INSERT INTO site_sessions (token, user_id, expires_at) VALUES (?,?,?)')
+    .run(token, user.id, Date.now() + SITE_SESSION_TTL_MS);
+  await db.prepare('UPDATE site_users SET last_seen_at = ? WHERE id = ?').run(Date.now(), user.id);
+  res.json({ token, user: siteUserPub(user) });
+}));
+
+app.post('/api/site/logout', ah(siteAuth), ah(async (req, res) => {
+  const header = req.headers.authorization || '';
+  await db.prepare('DELETE FROM site_sessions WHERE token = ?').run(header.slice(7));
+  res.json({ ok: true });
+}));
+
+app.get('/api/site/me', ah(siteAuth), ah(async (req, res) => {
+  res.json(siteUserPub(req.siteUser));
+}));
+
+/* ---------- почтовый клиент: журнал и исходящие ---------- */
+const MAIL_FROM_LIST = ['no-reply@ijetlab.ru', 'support@ijetlab.ru', 'service@ijetlab.ru', 'info@ijetlab.ru'];
+
+app.get('/api/mail/log', ah(requireAuth), requirePerm('mail', 'view'), ah(async (req, res) => {
+  const rows = await db.prepare(`
+    SELECT ml.*, u.username AS sender FROM mail_log ml
+    LEFT JOIN users u ON u.id = ml.user_id
+    ORDER BY ml.id DESC LIMIT 200`).all();
+  res.json({ log: rows, from: MAIL_FROM_LIST });
+}));
+
+app.post('/api/mail/send', ah(requireAuth), requirePerm('mail', 'send'), ah(async (req, res) => {
+  const b = req.body || {};
+  const to = String(b.to || '').trim().toLowerCase();
+  const subject = String(b.subject || '').trim().slice(0, 300);
+  const body = String(b.body || '').trim().slice(0, 20000);
+  const from = String(b.from || '').trim().toLowerCase() || MAIL_FROM_LIST[0];
+  if (!EMAIL_RE.test(to)) return res.status(400).json({ error: 'Укажите корректный адрес получателя' });
+  if (!subject) return res.status(400).json({ error: 'Укажите тему' });
+  if (!body) return res.status(400).json({ error: 'Введите текст письма' });
+  if (!MAIL_FROM_LIST.includes(from)) return res.status(400).json({ error: 'Адрес отправителя не из списка разрешённых' });
+  const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;white-space:pre-wrap">${escHtml(body)}</div>`;
+  const sent = await sendMail({ from, to, subject, html, text: body });
+  await db.prepare(`
+    INSERT INTO mail_log (user_id, from_addr, to_addr, subject, body, status, error)
+    VALUES (?,?,?,?,?,?,?)`).run(
+    req.user.id, from, to, subject, body,
+    sent.ok ? 'sent' : 'failed', sent.ok ? '' : (sent.error || sent.reason || ''),
+  );
+  await audit(req.user.id, 'mail.send', 'mail', to, `${from} → ${to}: ${subject} (${sent.ok ? 'sent' : 'failed'})`);
+  if (!sent.ok && sent.reason === 'not_configured') {
+    return res.status(400).json({ error: 'SMTP не настроен — письмо не отправлено (запись в журнале)' });
+  }
+  if (!sent.ok) return res.status(502).json({ error: 'Ошибка отправки: ' + (sent.error || sent.reason || '') });
+  res.json({ ok: true });
+}));
+
 /* ---------- заявки сайта → лид в CRM ---------- */
 async function findClientByPhone(phone) {
   const key = normalizePhone(phone);
@@ -448,6 +643,7 @@ app.use('/api/field', ah(requireAuth), fieldRouter);
 
 /* ---------- внутренний чат сотрудников ---------- */
 app.use('/api/chat', ah(requireAuth), chatRouter);
+app.use('/api/support', supportRouter);
 
 /* ---------- статика ---------- */
 app.use('/fontsource', express.static(path.join(__dirname, 'node_modules', '@fontsource', 'montserrat')));

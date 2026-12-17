@@ -18,8 +18,8 @@ function check(name, cond, extra) {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function req(method, url, { token, body } = {}) {
-  const headers = {};
+async function req(method, url, { token, body, headers: extra } = {}) {
+  const headers = Object.assign({}, extra || {});
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(BASE + url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -358,7 +358,8 @@ async function main() {
     r = await req('GET', '/api/crm/roles', { token: AT2 });
     check('справочник ролей: 13 ролей', r.status === 200 && r.data.roles.length === 13,
       `got ${r.data.roles && r.data.roles.length}`);
-    check('матрица прав: 13 модулей', r.status === 200 && r.data.matrix.length === 13,
+    check('матрица прав: 15 модулей (crm,repair,field,install,catalog,requests,site,finance,staff,audit,content,chat,support,mail,settings)',
+      r.status === 200 && r.data.matrix.length === 15,
       `got ${r.data.matrix && r.data.matrix.length}`);
     r = await req('GET', '/api/crm/users', { token: AT2 });
     check('миграция старой БД: данные сохранены, CHECK снят',
@@ -683,10 +684,12 @@ async function main() {
     r = await req('GET', '/api/users/999/avatar');
     check('аватар несуществующего → 404', r.status === 404);
 
-    // восстановление без SMTP: честная подсказка + лимит
+    // SMTP засеян настройками Beget — forgot пытается отправить письмо
+    // (в песочнице SMTP недоступен → 500; с рабочим SMTP → 200)
     r = await req('POST', '/api/auth/forgot', { body: { email: 'admin@jetlab.test' } });
-    check('forgot без SMTP → подсказка про администратора', r.status === 400
-      && /администратор/i.test(r.data.error || ''), JSON.stringify(r.data));
+    check('forgot: SMTP настроен (сид) — попытка отправки, не «обратитесь к администратору»',
+      (r.status === 200 || r.status === 500) && !/администратор/i.test(r.data.error || ''),
+      JSON.stringify(r.data) + ' status=' + r.status);
     // лимит считается на «IP+почту» — те же 5 запросов одной почты
     for (let i = 0; i < 4; i++) {
       await req('POST', '/api/auth/forgot', { body: { email: 'admin@jetlab.test' } });
@@ -735,7 +738,8 @@ async function main() {
     r = await req('PUT', '/api/admin/settings/smtp', { token: ET, body: { host: 'smtp.example.com' } });
     check('smtp: PUT без staff.manage → 403', r.status === 403, String(r.status));
     r = await req('GET', '/api/admin/settings/smtp', { token: AT2 });
-    check('smtp: GET (админ), не настроен', r.status === 200 && r.data.configured === false, JSON.stringify(r.data));
+    check('smtp: GET (админ), сид Beget настроен', r.status === 200 && r.data.configured === true
+      && r.data.host === 'smtp.beget.tech' && r.data.pass_set === true, JSON.stringify(r.data));
     r = await req('PUT', '/api/admin/settings/smtp', { token: AT2, body: {
       host: 'smtp.example.com', port: 465, secure: true, user: 'u1', pass: 'secret-smtp', from: 'no-reply@example.com',
     } });
@@ -754,6 +758,154 @@ async function main() {
     const acts = Array.isArray(r.data) ? r.data.map((a) => a.action) : [];
     check('аудит: profile.update и password.reset_self', acts.includes('profile.update')
       && acts.includes('password.reset_self'), acts.slice(0, 12).join(','));
+
+    console.log('\n== Публичные аккаунты клиентов ==');
+    r = await req('POST', '/api/site/register', { body: { name: 'Пётр Сайтовый', email: 'site-client@example.com', password: 'secret123' } });
+    check('регистрация клиента (confirm_url в ответе)',
+      r.status === 200 && r.data.ok === true && !!r.data.confirm_url,
+      JSON.stringify(r.data).slice(0, 160));
+    const siteConfirm = r.data && r.data.confirm_url ? new URL(r.data.confirm_url).searchParams.get('confirm') : '';
+    r = await req('POST', '/api/site/confirm', { body: { token: 'bogus-token' } });
+    check('неверный токен подтверждения → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/site/confirm', { body: { token: siteConfirm } });
+    check('подтверждение аккаунта', r.status === 200 && r.data.ok === true, String(r.status));
+    r = await req('POST', '/api/site/confirm', { body: { token: siteConfirm } });
+    check('повторное подтверждение → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/site/login', { body: { email: 'site-client@example.com', password: 'wrong-pass' } });
+    check('неверный пароль клиента → 401', r.status === 401, String(r.status));
+    r = await req('POST', '/api/site/login', { body: { email: 'site-client@example.com', password: 'secret123' } });
+    check('вход клиента', r.status === 200 && r.data.token && r.data.user.email === 'site-client@example.com',
+      String(r.status));
+    const SITE_TOK = r.data && r.data.token;
+    r = await req('GET', '/api/site/me', { token: SITE_TOK });
+    check('профиль клиента (подтверждён)', r.status === 200 && r.data.name === 'Пётр Сайтовый' && r.data.confirmed === true,
+      JSON.stringify(r.data));
+    r = await req('POST', '/api/site/register', { body: { email: 'site-client@example.com', password: 'another1' } });
+    check('дубль регистрации → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/site/register', { body: { email: 'unconf@example.com', password: 'secret123' } });
+    check('вторая регистрация для входа без подтверждения', r.status === 200 && !!r.data.confirm_url, String(r.status));
+    r = await req('POST', '/api/site/login', { body: { email: 'unconf@example.com', password: 'secret123' } });
+    check('вход без подтверждения → 403', r.status === 403, String(r.status));
+    r = await req('POST', '/api/site/logout', { token: SITE_TOK });
+    check('выход клиента', r.status === 200, String(r.status));
+    r = await req('GET', '/api/site/me', { token: SITE_TOK });
+    check('сессия клиента отозвана → 401', r.status === 401, String(r.status));
+
+    console.log('\n== Чат поддержки на сайте ==');
+    r = await req('POST', '/api/support/start', { body: { text: 'Не включается принтер', name: 'Гость Чата', email: 'guest@example.com' } });
+    check('тема гостя создана + приветствие-автоответ',
+      r.status === 200 && r.data.visitor_token && r.data.thread && r.data.thread.id
+      && (r.data.messages || []).some((m) => m.author === 'auto'),
+      JSON.stringify(r.data).slice(0, 200));
+    const VT = r.data && r.data.visitor_token;
+    const TID = r.data && r.data.thread && r.data.thread.id;
+    r = await req('POST', '/api/support/messages', { headers: { 'X-Visitor-Token': VT }, body: { text: 'Не включается принтер, модель HP' } });
+    check('гость пишет в чат', r.status === 200
+      && (r.data.messages || []).some((m) => m.author === 'visitor' && String(m.text).includes('модель HP')),
+      String(r.status));
+    r = await req('GET', '/api/support/thread', { headers: { 'X-Visitor-Token': VT } });
+    check('тема гостя: сообщения на месте', r.status === 200 && r.data.messages.length >= 3,
+      `got ${r.data && r.data.messages && r.data.messages.length}`);
+    r = await req('POST', '/api/support/messages', { headers: { 'X-Visitor-Token': 'forged-visitor-token' }, body: { body: 'x' } });
+    check('чужой visitor-token → 404', r.status === 404, String(r.status));
+    r = await req('GET', '/api/support/threads', { token: AT2 });
+    const th = (r.data && r.data.threads || []).find((t) => t.id === TID);
+    check('тема видна поддержке, непрочитанные есть', r.status === 200 && th && th.visitor_unread >= 1,
+      JSON.stringify(r.data).slice(0, 200));
+    r = await req('GET', '/api/support/threads', { token: MT });
+    check('менеджер видит темы (support.view)', r.status === 200, String(r.status));
+    r = await req('POST', '/api/support/threads/' + TID + '/messages', { token: AT2, body: { text: 'Здравствуйте! Опишите модель устройства.' } });
+    check('ответ поддержки гостю: письмо НЕ отправляется (emailed=false)',
+      r.status === 200 && r.data.emailed === false, JSON.stringify(r.data).slice(0, 200));
+    r = await req('GET', '/api/support/thread', { headers: { 'X-Visitor-Token': VT } });
+    check('ответ staff виден в чате', r.status === 200
+      && r.data.messages.some((m) => m.author === 'staff'), String(r.status));
+    r = await req('POST', '/api/support/threads/' + TID + '/close', { token: AT2 });
+    check('закрытие темы', r.status === 200, String(r.status));
+    r = await req('GET', '/api/support/threads?status=open', { token: AT2 });
+    check('закрытая тема не в открытых', r.status === 200
+      && !(r.data.threads || []).some((t) => t.id === TID), JSON.stringify(r.data).slice(0, 160));
+    r = await req('POST', '/api/support/threads/' + TID + '/reopen', { token: AT2 });
+    check('переоткрытие темы', r.status === 200, String(r.status));
+
+    r = await req('GET', '/api/support/settings', { token: AT2 });
+    check('настройки чата по умолчанию', r.status === 200 && !!r.data.hours && Array.isArray(r.data.rules)
+      && r.data.llm_enabled === false, JSON.stringify(r.data).slice(0, 200));
+    r = await req('PUT', '/api/support/settings', { token: AT2, body: {
+      greeting: 'Привет из теста', hours: 'Пн–Пт 9:00–18:00',
+      rules: [{ match: 'цена', reply: 'Стоимость уточняем по модели устройства' }],
+      llm_enabled: false, llm_api_key: 'sk-test-key-123',
+    } });
+    check('сохранение настроек чата + LLM-ключ', r.status === 200, String(r.status));
+    r = await req('GET', '/api/support/settings', { token: AT2 });
+    check('ключ маскируется (llm_key_set, значения нет)', r.status === 200
+      && r.data.llm_key_set === true && r.data.llm_api_key === undefined
+      && r.data.greeting === 'Привет из теста', JSON.stringify(r.data).slice(0, 200));
+    r = await req('GET', '/api/support/settings', { token: MT });
+    check('менеджер читает настройки чата', r.status === 200, String(r.status));
+    r = await req('POST', '/api/support/start', { body: { text: 'Здравствуйте', name: 'Ценник', email: '' } });
+    check('третья тема создана', r.status === 200 && !!r.data.visitor_token, String(r.status));
+    const VT3 = r.data && r.data.visitor_token;
+    r = await req('POST', '/api/support/messages', { headers: { 'X-Visitor-Token': VT3 }, body: { text: 'Сколько стоит ремонт? цена интересует' } });
+    check('правило автоответчика сработало', r.status === 200
+      && (r.data.messages || []).some((m) => m.author === 'auto'
+        && String(m.text).includes('Стоимость уточняем')),
+      JSON.stringify(r.data && r.data.messages).slice(0, 300));
+
+    console.log('\n== Почтовый клиент (исходящие) ==');
+    // предыдущая секция очистила SMTP — для проверки отправки настраиваем снова
+    r = await req('PUT', '/api/admin/settings/smtp', { token: AT2, body: {
+      host: 'smtp.example.com', port: 465, secure: true, user: 'u1', pass: 'secret-smtp', from: 'no-reply@example.com',
+    } });
+    check('почта: SMTP настроен для теста отправки', r.status === 200 && r.data.configured === true,
+      JSON.stringify(r.data));
+    r = await req('GET', '/api/mail/log', { token: AT2 });
+    check('журнал почты + from-list (4 адреса)', r.status === 200 && Array.isArray(r.data.log)
+      && Array.isArray(r.data.from) && r.data.from.length === 4
+      && r.data.from.includes('no-reply@ijetlab.ru') && r.data.from.includes('support@ijetlab.ru'),
+      JSON.stringify(r.data).slice(0, 200));
+    r = await req('GET', '/api/mail/log', { token: MT });
+    check('менеджер без mail.view → 403', r.status === 403, String(r.status));
+    r = await req('POST', '/api/mail/send', { token: AT2, body: { from: 'evil@example.com', to: 'x@example.com', subject: 'T', body: 'B' } });
+    check('чужой from → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/mail/send', { token: MT, body: { to: 'x@example.com', subject: 'T', body: 'B' } });
+    check('менеджер без mail.send → 403', r.status === 403, String(r.status));
+    r = await req('GET', '/api/mail/log', { token: AT2 });
+    const logBefore = r.data.log.length;
+    r = await req('POST', '/api/mail/send', { token: AT2, body: {
+      from: 'support@ijetlab.ru', to: 'client@example.com',
+      subject: 'Ответ по заказу', body: 'Здравствуйте! Ваш принтер готов к выдаче.',
+    } });
+    check('отправка письма (200 при живом SMTP, 502 если недоступен)',
+      r.status === 200 || r.status === 502, String(r.status) + ' ' + JSON.stringify(r.data));
+    r = await req('PUT', '/api/admin/settings/smtp', { token: AT2, body: {
+      host: '', port: 587, secure: false, user: '', from: '',
+    } });
+    check('почта: SMTP очищен после теста', r.status === 200 && r.data.configured === false, JSON.stringify(r.data));
+    r = await req('GET', '/api/mail/log', { token: AT2 });
+    check('письмо записано в журнал', r.data.log.length === logBefore + 1
+      && r.data.log[0].subject === 'Ответ по заказу'
+      && ['sent', 'failed'].includes(r.data.log[0].status),
+      JSON.stringify(r.data.log[0]).slice(0, 200));
+
+    console.log('\n== Создание и удаление ролей ==');
+    r = await req('POST', '/api/crm/roles', { token: AT2, body: { code: 'test_role', name: 'Тестовая роль', description: 'Для проверки', permissions: ['support.view'] } });
+    check('создание роли', r.status === 200 && r.data.code === 'test_role', String(r.status));
+    r = await req('GET', '/api/crm/roles', { token: AT2 });
+    check('ролей стало 14', r.status === 200 && r.data.roles.length === 14,
+      `got ${r.data && r.data.roles && r.data.roles.length}`);
+    r = await req('POST', '/api/crm/roles', { token: AT2, body: { code: 'test_role', name: 'Дубль' } });
+    check('дубль кода роли → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/crm/roles', { token: AT2, body: { code: 'BAD CODE!', name: 'x' } });
+    check('невалидный код роли → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/crm/roles', { token: MT, body: { code: 'mgr_role', name: 'X' } });
+    check('менеджер не создаёт роли → 403', r.status === 403, String(r.status));
+    r = await req('DELETE', '/api/crm/roles/manager', { token: AT2 });
+    check('системную роль удалить нельзя → 400', r.status === 400, String(r.status));
+    r = await req('DELETE', '/api/crm/roles/test_role', { token: AT2 });
+    check('удаление своей роли', r.status === 200, String(r.status));
+    r = await req('DELETE', '/api/crm/roles/test_role', { token: AT2 });
+    check('удалённая роль → 404', r.status === 404, String(r.status));
 
     console.log('\n== Защита: лимиты и заголовки ==');
     const attempts = [];

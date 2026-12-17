@@ -37,6 +37,7 @@
 
       <div class="header__actions">
         <a href="tel:" class="header__phone" data-bind-href="tel:settings.phoneHref" data-bind="settings.phone">+7 (8112) 55-45-05</a>
+        <button class="btn btn--sm header__account" id="accountBtn" type="button">Вход</button>
         <a href="#contacts" class="btn btn--sm btn--primary" data-bind="settings.ctaButton">Оставить заявку</a>
         <button class="burger" id="burger" aria-label="Меню"><span></span><span></span><span></span></button>
       </div>
@@ -229,6 +230,10 @@
     </div>
   </footer>
 
+  <div class="site-toast" id="siteToast" role="status" hidden></div>
+
   <script src="/js/main.js"></script>
+  <script src="/js/account.js"></script>
+  <script src="/js/support.js"></script>
 </body>
 </html>
