@@ -470,6 +470,55 @@ async function testAdmin() {
     [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Новый ремонт'))
     && [...d.querySelectorAll('#tabBody .btn')].some((b) => b.textContent.includes('Статусы')));
 
+  // === окно ремонта: устойчивость к Esc / перетаскиванию + черновик ===
+  const rNewBtn = [...d.querySelectorAll('#app button')].find((b) => b.textContent === '+ Новый ремонт');
+  rNewBtn.click();
+  await wait(150); // сборка окна + подгрузка клиентов
+  check('ремонт: окно создания открылось', !!d.querySelector('#modalRoot .modal') && !d.querySelector('#modalRoot').hidden);
+
+  const rInp = d.querySelector('#modalRoot input');
+  if (rInp) {
+    // Esc в поле ввода не должен «сбрасывать» окно (иначе теряется ввод)
+    rInp.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(30);
+    check('ремонт: Esc в поле ввода не закрывает окно', !d.querySelector('#modalRoot').hidden);
+
+    // черновик: заполняем поле (debounce 300мс)…
+    rInp.value = 'Тест-черновик-1';
+    rInp.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await wait(400);
+  } else {
+    check('ремонт: Esc в поле ввода не закрывает окно', false, 'нет поля ввода в окне');
+  }
+
+  // перетаскивание: нажатие началось на карточке, «отпускание» на подложке — окно не закрывается
+  const rOverlay = d.querySelector('#modalRoot .modal-overlay');
+  const rCard = d.querySelector('#modalRoot .modal');
+  rCard.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  rOverlay.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('ремонт: перетаскивание с кнопки не закрывает окно', !d.querySelector('#modalRoot').hidden);
+
+  // честный клик по подложке — закрывает
+  rOverlay.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  rOverlay.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('ремонт: клик по подложке закрывает окно', d.querySelector('#modalRoot').hidden);
+
+  // черновик пережил закрытие — переоткрываем, ввод восстановлен
+  rNewBtn.click();
+  await wait(150);
+  const rInp2 = d.querySelector('#modalRoot input');
+  check('ремонт: черновик восстановился после переоткрытия', !!rInp2 && rInp2.value === 'Тест-черновик-1',
+    `value=${rInp2 ? rInp2.value : 'null'}`);
+  const rOv2 = d.querySelector('#modalRoot .modal-overlay');
+  if (rOv2) {
+    rOv2.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    rOv2.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  }
+  try { window.sessionStorage.removeItem('jetlab_draft_repair'); } catch (e) { /* ignore */ }
+  await wait(50);
+
   // выездные работы: экран «Выезды»
   [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'field').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(80);

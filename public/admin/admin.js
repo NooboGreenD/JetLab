@@ -81,6 +81,33 @@
   const daysSince = (s) => Math.max(0, Math.floor((Date.now() - new Date(String(s).replace(' ', 'T')).getTime()) / 86400000));
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
+  /** Блокирует кнопку на время запроса: защита от двойного клика
+   *  (двойное «Создать» = дубль записи) и явная обратная связь. */
+  async function withBusy(btn, label, fn) {
+    if (btn.disabled) return;
+    const oldLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = label || 'Сохранение…';
+    try { await fn(); } finally { btn.disabled = false; btn.textContent = oldLabel; }
+  }
+
+  /* ---------- черновики незавершённого создания ----------
+     sessionStorage переживает перезагрузку вкладки (F5, восстановление
+     после сбоя) — введённое не теряется, даже если страница «мигнёт». */
+  const DRAFT_TTL = 7 * 86400000; // черновик живёт 7 дней
+  function draftSave(key, data) {
+    try { sessionStorage.setItem(key, JSON.stringify({ d: data, ts: Date.now() })); } catch { /* ignore */ }
+  }
+  function draftLoad(key) {
+    try {
+      const r = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (r && r.d && Date.now() - (r.ts || 0) < DRAFT_TTL) return r.d;
+    } catch { /* ignore */ }
+    return null;
+  }
+  function draftClear(key) { try { sessionStorage.removeItem(key); } catch { /* ignore */ } }
+  const draftHas = (d) => !!d && Object.values(d).some((v) => v !== '' && v != null);
+
   function openModal(title, buildBody) {
     const root = $('#modalRoot');
     root.hidden = false;
@@ -103,7 +130,13 @@
     bodyEl.className = 'modal__body';
     card.appendChild(bodyEl);
     overlay.appendChild(card);
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+    overlay.addEventListener('mousedown', (e) => { overlay._pressOnOverlay = e.target === overlay; });
+    overlay.addEventListener('click', (e) => {
+      // закрываем только если и нажатие началось на подложке:
+      // перетаскивание курсора с кнопки на подложку окно не «сбрасывает»
+      if (e.target === overlay && overlay._pressOnOverlay) closeModal();
+      overlay._pressOnOverlay = false;
+    });
     root.appendChild(overlay);
     buildBody(bodyEl, closeModal);
   }
@@ -120,7 +153,11 @@
     overlay.appendChild(panel);
     root.appendChild(overlay);
     build(panel, closeDrawer);
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDrawer(); });
+    overlay.addEventListener('mousedown', (e) => { overlay._pressOnOverlay = e.target === overlay; });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay && overlay._pressOnOverlay) closeDrawer();
+      overlay._pressOnOverlay = false;
+    });
   }
   function closeDrawer() { const r = $('#drawerRoot'); r.hidden = true; r.innerHTML = ''; }
 
@@ -1132,20 +1169,45 @@
       const source = mk('Источник', 'source');
       body.appendChild(grid);
 
+      // черновик: восстановить ввод после случайной перезагрузки страницы
+      const CDRAFT = 'jetlab_draft_client';
+      const draftFields = [name, phone, email, tags, source, typeSel];
+      if (!prefill) {
+        const dr = draftLoad(CDRAFT);
+        if (dr && draftHas(dr)) {
+          if (dr.name) name.value = dr.name;
+          if (dr.phone) phone.value = dr.phone;
+          if (dr.email) email.value = dr.email;
+          if (dr.tags) tags.value = dr.tags;
+          if (dr.source) source.value = dr.source;
+          if (dr.type) typeSel.value = dr.type;
+          toast('Восстановлен черновик незавершённого клиента');
+        }
+      }
+      const saveDraft = debounce(() => draftSave(CDRAFT, {
+        name: name.value, phone: phone.value, email: email.value,
+        tags: tags.value, source: source.value, type: typeSel.value,
+      }), 300);
+      draftFields.forEach((el) => {
+        el.addEventListener('input', saveDraft);
+        el.addEventListener('change', saveDraft);
+      });
+
       const btn = document.createElement('button');
       btn.className = 'btn btn--primary';
       btn.textContent = 'Создать';
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => withBusy(btn, 'Создание…', async () => {
         try {
           const created = await api('/api/crm/clients', { method: 'POST', body: {
             name: name.value, phone: phone.value, email: email.value,
             type: typeSel.value, tags: tags.value, source: source.value,
           }});
+          draftClear(CDRAFT);
           toast('Клиент создан');
           close();
           if (onSaved) onSaved(created);
         } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
-      });
+      }));
       body.appendChild(btn);
       setTimeout(() => name.focus(), 50);
     });
@@ -2454,10 +2516,36 @@
       m.appendChild(actions);
 
       if (!order) {
+        // черновик: восстановить ввод после случайной перезагрузки страницы
+        const RDRAFT = 'jetlab_draft_repair';
+        const draftList = [clientSel, unitType, manufacturer, model, serial, complaint, due];
+        const dr = draftLoad(RDRAFT);
+        if (dr && draftHas(dr)) {
+          if (dr.client_id && clientSel.querySelector('option[value="' + dr.client_id + '"]')) {
+            clientSel.value = String(dr.client_id);
+          }
+          unitType.value = dr.unit_type || '';
+          manufacturer.value = dr.manufacturer || '';
+          model.value = dr.model || '';
+          serial.value = dr.serial || '';
+          complaint.value = dr.complaint || '';
+          due.value = dr.due_date || '';
+          toast('Восстановлен черновик незавершённого ремонта');
+        }
+        const saveDraft = debounce(() => draftSave(RDRAFT, {
+          client_id: clientSel.value, unit_type: unitType.value,
+          manufacturer: manufacturer.value, model: model.value,
+          serial: serial.value, complaint: complaint.value, due_date: due.value,
+        }), 300);
+        draftList.forEach((el) => {
+          el.addEventListener('input', saveDraft);
+          el.addEventListener('change', saveDraft);
+        });
+
         const createBtn = document.createElement('button');
         createBtn.className = 'btn btn--primary';
         createBtn.textContent = 'Зарегистрировать ремонт';
-        createBtn.addEventListener('click', async () => {
+        createBtn.addEventListener('click', () => withBusy(createBtn, 'Создание…', async () => {
           try {
             const r = await api('/api/repair/orders', { method: 'POST', body: {
               client_id: Number(clientSel.value) || null,
@@ -2465,12 +2553,13 @@
               model: model.value, serial: serial.value,
               complaint: complaint.value, due_date: due.value || null,
             } });
+            draftClear(RDRAFT);
             close();
             toast('Создан ' + r.number);
             openRepairModal(r.id, afterSave);
             if (afterSave) afterSave();
           } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
-        });
+        }));
         actions.appendChild(createBtn);
         return;
       }
@@ -2641,7 +2730,7 @@
       const saveBtn = document.createElement('button');
       saveBtn.className = 'btn btn--primary';
       saveBtn.textContent = 'Сохранить';
-      saveBtn.addEventListener('click', async () => {
+      saveBtn.addEventListener('click', () => withBusy(saveBtn, 'Сохранение…', async () => {
         const body = {
           unit_type: unitType.value, manufacturer: manufacturer.value,
           model: model.value, serial: serial.value,
@@ -2657,7 +2746,7 @@
           drawParts(); drawTotal(); drawEvents();
           if (afterSave) afterSave();
         } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
-      });
+      }));
 
       const actBtn = document.createElement('button');
       actBtn.className = 'btn btn--ghost';
@@ -5486,12 +5575,28 @@
 
     $('#saveBtn').addEventListener('click', saveContent);
     $('#revertBtn').addEventListener('click', revertContent);
+
+    // ошибки скрипта не должны «молчать» — показываем их (диагностика «непонятно почему»)
+    window.addEventListener('error', (e) => {
+      try { toast('Ошибка скрипта: ' + (e.message || '—'), true); } catch { /* ignore */ }
+    });
+    // breadcrumb: если вкладку перезагрузил браузер — фиксируем в консоли
+    try {
+      const nav = performance.getEntriesByType('navigation')[0];
+      if (nav && nav.type === 'reload') console.info('[admin] вкладка была перезагружена браузером', new Date().toISOString());
+    } catch { /* ignore */ }
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
         if (!$('#savebar').hidden) saveContent();
       }
-      if (e.key === 'Escape') { closeModal(); closeDrawer(); }
+      if (e.key === 'Escape') {
+        const t = e.target;
+        const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'
+          || t.tagName === 'SELECT' || t.isContentEditable);
+        // Esc внутри поля ввода — не закрывает окно (иначе теряется ввод)
+        if (!typing) { closeModal(); closeDrawer(); }
+      }
     });
 
     if (token) {

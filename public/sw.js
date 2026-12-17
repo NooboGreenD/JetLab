@@ -9,7 +9,7 @@
  *  — навигация по /field* офлайн → кэшированная оболочка.
  * Версия кэша: bump при изменении файлов оболочки.
  */
-const VERSION = 'jetlab-field-v1';
+const VERSION = 'jetlab-field-v2';
 const API_CACHE = 'jetlab-api-v1';
 const SHELL = [
   '/field.html',
@@ -38,13 +38,22 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+// SW обслуживает ТОЛЬКО полевой клиент: /field*, его статику, манифест,
+// иконки и его API. Админка и сайт не перехватываются вовсе — иначе
+// кэш оболочки мог бы отдавать устаревший admin.js после обновления.
+const FIELD_PREFIXES = [
+  '/field', '/manifest.webmanifest', '/img/icon-',
+  '/api/field/', '/api/auth/', '/api/crm/clients',
+];
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return; // мутации — очередь IndexedDB на странице
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (!FIELD_PREFIXES.some((p) => url.pathname.startsWith(p))) return; // мимо SW
 
-  // API: network-first, офлайн — последний успешный ответ
+  // API поля: network-first, офлайн — последний успешный ответ
   if (url.pathname.startsWith('/api/')) {
     e.respondWith(
       fetch(req).then((res) => {

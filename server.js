@@ -107,6 +107,12 @@ async function requireAuth(req, res, next) {
     if (row) await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return res.status(401).json({ error: 'Сессия истекла — войдите заново' });
   }
+  // скользящее продление: пока пользуетесь — сессия не истекает
+  // (пишем не чаще, чем раз в полсроки жизни, чтобы не плодить UPDATE на каждый запрос)
+  if (row.expires_at - Date.now() < TOKEN_TTL_MS / 2) {
+    row.expires_at = Date.now() + TOKEN_TTL_MS;
+    await db.prepare('UPDATE sessions SET expires_at = ? WHERE token = ?').run(row.expires_at, token);
+  }
   req.user = row;
   req.token = token;
   next();
