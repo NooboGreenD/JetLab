@@ -294,9 +294,8 @@
     { group: 'CRM' },
     { id: 'dashboard', title: 'Дашборд', special: 'dashboard' },
     { id: 'clients', title: 'Клиенты', special: 'clients' },
-    { id: 'deals', title: 'Сделки', special: 'deals' },
-    { id: 'tasks', title: 'Задачи', special: 'tasks' },
-    { id: 'requests', title: 'Заявки', special: 'requests' },
+    { id: 'work', title: 'Сделки и заявки', special: 'work',
+      subtitle: 'Сделки, задачи и входящие заявки — в одном разделе' },
     { id: 'repair', title: 'Ремонт', special: 'repair', subtitle: 'Сервисные заявки: оборудование, статусы, запчасти, акты' },
     { id: 'field', title: 'Выезды', special: 'field', subtitle: 'Выездные работы: адрес, статус, гео-отметки, мобильный PWA' },
     { id: 'chat', title: 'Чат', special: 'chat', subtitle: 'Внутренние сообщения сотрудников' },
@@ -3908,8 +3907,54 @@
   /* ======================================================================
      КАРКАС: вкладки, меню, вход
      ====================================================================== */
+  /* ---------- объединённый раздел «Сделки и заявки» (внутренние вкладки) ---------- */
+  async function renderWorkTab(body) {
+    body.innerHTML = '';
+    const SUBS = [
+      { id: 'deals', title: 'Сделки' },
+      { id: 'tasks', title: 'Задачи' },
+      { id: 'requests', title: 'Заявки' },
+    ];
+    if (!state.workSub) state.workSub = 'deals';
+
+    const bar = document.createElement('div');
+    bar.className = 'work-tabs';
+    const host = document.createElement('div');
+    host.className = 'work-host';
+    body.append(bar, host);
+
+    async function draw() {
+      [...bar.children].forEach((b) => b.classList.toggle('is-active', b.dataset.sub === state.workSub));
+      host.innerHTML = '';
+      if (state.workSub === 'deals') await renderDeals(host);
+      else if (state.workSub === 'tasks') await renderTasks(host);
+      else await renderRequestsTab(host);
+    }
+
+    SUBS.forEach((sub) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'work-tabs__btn';
+      b.dataset.sub = sub.id;
+      b.textContent = sub.title;
+      b.addEventListener('click', () => {
+        if (state.workSub === sub.id) return;
+        state.workSub = sub.id;
+        draw().catch((e) => console.error(e));
+      });
+      bar.appendChild(b);
+    });
+    await draw();
+  }
+
   function renderTab(tabId) {
     if (supportPoll) { clearInterval(supportPoll); supportPoll = null; }
+    // «Сделки», «Задачи», «Заявки» объединены в один раздел — ссылки из
+    // дашборда и внутренних действий ведут в него с нужной внутренней вкладкой
+    if (tabId === 'deals' || tabId === 'tasks' || tabId === 'requests') {
+      state.workSub = tabId;
+      tabId = 'work';
+    }
     const item = MENU.find((m) => m.id === tabId && !m.group);
     if (!item || (item.siteSection && siteHidden())) tabId = 'dashboard';
     activeTab = tabId;
@@ -3943,9 +3988,7 @@
       switch (tab.special) {
         case 'dashboard': renderDashboard(body); break;
         case 'clients': renderClients(body); break;
-        case 'deals': renderDeals(body); break;
-        case 'tasks': renderTasks(body); break;
-        case 'requests': renderRequestsTab(body); break;
+        case 'work': renderWorkTab(body); break;
         case 'chat': renderChatTab(body); break;
         case 'support': renderSupportTab(body); break;
         case 'mail': renderMailTab(body); break;
@@ -4043,10 +4086,10 @@
       b.dataset.tab = m.id;
       b.innerHTML = '<span></span>';
       b.firstChild.textContent = m.title;
-      if (m.id === 'requests' || m.id === 'chat' || m.id === 'support') {
+      if (m.id === 'work' || m.id === 'chat' || m.id === 'support') {
         const badge = document.createElement('span');
         badge.className = 'nav-item__badge';
-        badge.id = m.id === 'requests' ? 'badgeRequests' : m.id === 'chat' ? 'badgeChat' : 'badgeSupport';
+        badge.id = m.id === 'work' ? 'badgeRequests' : m.id === 'chat' ? 'badgeChat' : 'badgeSupport';
         badge.hidden = true;
         b.appendChild(badge);
       }

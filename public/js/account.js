@@ -77,6 +77,7 @@
     root.querySelector('.site-modal-overlay').addEventListener('mousedown', (e) => {
       if (e.target.classList.contains('site-modal-overlay')) closeModal();
     });
+    root.querySelector('.site-modal').classList.toggle('site-modal--wide', view === 'account');
     const body = root.querySelector('.site-modal__body');
     if (view === 'account') renderAccount(body);
     else renderAuth(body, view || 'login');
@@ -174,7 +175,9 @@
         : '<span class="site-account__badge is-warn">Почта не подтверждена</span>') +
       '</div>' +
 
-      '<div class="site-account__section">' +
+      '<div class="site-account__grid">' +
+
+      '<div class="site-account__block">' +
       '<div class="site-account__threads-title">Мои данные</div>' +
       '<form class="site-account__form" data-profile>' +
       '<label>Имя<input name="name" maxlength="120" value="' + escapeHtml(user.name || '') +
@@ -186,15 +189,7 @@
       '</form>' +
       '</div>' +
 
-      '<div class="site-account__section">' +
-      '<div class="site-account__threads-title">Уведомления</div>' +
-      '<label class="site-account__toggle">' +
-      '<input type="checkbox" data-notify' + (user.email_notify === false ? '' : ' checked') + '>' +
-      ' Присылать письма на почту о ответах поддержки</label>' +
-      '<p class="site-form__hint">Если вкладка чата закрыта, ответы приходят письмом.</p>' +
-      '</div>' +
-
-      '<div class="site-account__section">' +
+      '<div class="site-account__block">' +
       '<div class="site-account__threads-title">Смена пароля</div>' +
       '<form class="site-account__form" data-pass>' +
       '<label>Текущий пароль<input type="password" name="current" autocomplete="current-password" required></label>' +
@@ -204,9 +199,19 @@
       '</form>' +
       '</div>' +
 
-      '<div class="site-account__threads">' +
+      '<div class="site-account__block">' +
+      '<div class="site-account__threads-title">Уведомления</div>' +
+      '<label class="site-account__toggle">' +
+      '<input type="checkbox" data-notify' + (user.email_notify === false ? '' : ' checked') + '>' +
+      ' Присылать письма на почту о ответах поддержки</label>' +
+      '<p class="site-form__hint">Если вкладка чата закрыта, ответы приходят письмом.</p>' +
+      '</div>' +
+
+      '<div class="site-account__block site-account__block--threads">' +
       '<div class="site-account__threads-title">Мои обращения</div>' +
       '<div class="site-account__threads-list" data-threads><p class="site-form__hint">Загрузка…</p></div>' +
+      '</div>' +
+
       '</div>' +
 
       '<div class="site-account__actions">' +
