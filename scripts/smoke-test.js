@@ -136,6 +136,13 @@ async function testMainPage() {
     accountSrc2.includes('/api/site/me') && accountSrc2.includes('/api/site/password')
     && accountSrc2.includes('email_notify') && accountSrc2.includes('data-profile')
     && accountSrc2.includes('data-pass'));
+  check('профиль: широкая модалка и блочная сетка (не сплошной список)',
+    accountSrc2.includes('site-modal--wide') && accountSrc2.includes('site-account__grid')
+    && accountSrc2.includes('site-account__block'));
+  check('CRM: Сделки, задачи и заявки объединены в один раздел',
+    adminSrc2.includes("id: 'work', title: 'Сделки и заявки'")
+    && adminSrc2.includes('renderWorkTab')
+    && adminSrc2.includes('work-tabs'));
 
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
   check('логотип в герое', d.querySelector('.hero__logo-text').textContent === 'JetLab');
@@ -462,7 +469,7 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (25)', navCount === 25);
+  check('боковое меню: ' + navCount + ' пунктов (23)', navCount === 23);
   await wait(150); // первый опрос бейджа поддержки (showApp → pollSupportUnread)
   const supBadge = d.querySelector('#badgeSupport');
   check('уведомление в CRM: бейдж «Поддержка» = 2 (mock visitor_unread)',
@@ -553,14 +560,14 @@ async function testAdmin() {
     await wait(30);
   };
   await clickGroup('CRM');
-  check('группа CRM свёрнута: 16 пунктов (9 скрыто)', d.querySelectorAll('.nav-item').length === 16,
+  check('группа CRM свёрнута: 16 пунктов (7 скрыто)', d.querySelectorAll('.nav-item').length === 16,
     `got ${d.querySelectorAll('.nav-item').length}`);
   check('состояние группы в localStorage',
     (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта: 25 пунктов', d.querySelectorAll('.nav-item').length === 25,
+  check('группа CRM раскрыта: 23 пункта', d.querySelectorAll('.nav-item').length === 23,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд
@@ -590,7 +597,12 @@ async function testAdmin() {
   check('drawer закрыт по Escape', d.querySelector('#drawerRoot').hidden);
 
   // канбан
-  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'deals').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'work').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(60);
+  check('объединённый раздел: вкладки Сделки / Задачи / Заявки',
+    d.querySelectorAll('.work-tabs__btn').length === 3
+    && d.querySelector('.work-tabs__btn.is-active').dataset.sub === 'deals');
+  d.querySelector('.work-tabs__btn[data-sub="deals"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);
   check('канбан: 6 колонок', d.querySelectorAll('.kanban__col').length === 6);
   check('канбан: карточки', d.querySelectorAll('.deal-card').length === 1);
@@ -610,13 +622,13 @@ async function testAdmin() {
   check('модалка закрыта', d.querySelector('#modalRoot').hidden);
 
   // задачи
-  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'tasks').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  d.querySelector('.work-tabs__btn[data-sub="tasks"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);
   check('задачи: строка с чекбоксом', d.querySelectorAll('.task-row input[type=checkbox]').length >= 1);
   check('задачи: форма быстрого добавления', !!d.querySelector('.quick-add'));
 
   // заявки
-  [...d.querySelectorAll('.nav-item')].find((b) => b.dataset.tab === 'requests').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  d.querySelector('.work-tabs__btn[data-sub="requests"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);
   check('заявка отображена', d.querySelector('.request__name') && d.querySelector('.request__name').textContent === 'Пётр');
   check('заявка: ссылка на сделку в тексте', d.querySelector('.request__msg').textContent.includes('Сделка:'));
@@ -892,10 +904,10 @@ async function testAdmin() {
   mlf.dispatchEvent(new mw.Event('submit', { cancelable: true, bubbles: true }));
   await wait(150);
   const mNav = [...mw.document.querySelectorAll('.nav-item')].map((b) => b.dataset.tab);
-  check('менеджер: CRM + Ремонт + Выезды + Чат + Монтаж + Финансы + Поддержка + Доступ (13 пунктов)', mNav.length === 13, `got ${mNav.length}`);
+  check('менеджер: CRM + Ремонт + Выезды + Чат + Монтаж + Финансы + Поддержка + Доступ (11 пунктов)', mNav.length === 11, `got ${mNav.length}`);
   check('менеджер: Поддержка видна, Почта скрыта (нет mail.*)', mNav.includes('support') && !mNav.includes('mail'));
   check('менеджер: нет вкладок сайта и сотрудников', !mNav.includes('settings') && !mNav.includes('users') && !mNav.includes('audit'));
-  check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('deals'));
+  check('менеджер: есть дашборд/клиенты/сделки', mNav.includes('dashboard') && mNav.includes('clients') && mNav.includes('work'));
 }
 
 /* ---------- мобильный PWA-клиент /field.html ---------- */

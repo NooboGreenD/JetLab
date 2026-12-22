@@ -1440,3 +1440,13 @@ html[data-theme='light'] .pill--kind-video { color: #c026d3; }
 .integration input[type="password"], .integration input[type="text"] { width: 100%; box-sizing: border-box; }
 .integration__on { display: flex !important; flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
 .export-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+/* --- объединённый раздел «Сделки и заявки»: внутренние вкладки --- */
+.work-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.work-tabs__btn {
+  padding: 7px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line2); background: transparent;
+  color: var(--muted); font-size: 13.5px; font-weight: 600;
+}
+.work-tabs__btn:hover { border-color: var(--line-h); color: var(--text); }
+.work-tabs__btn.is-active { background: var(--tint1); color: var(--text); border-color: var(--line-h); }

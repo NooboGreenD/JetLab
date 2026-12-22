@@ -1089,13 +1089,23 @@ ul { list-style: none; }
   .chat-fab { width: 52px; height: 52px; font-size: 22px; right: 14px; bottom: 14px; }
   .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 90px); }
   .site-form__row { grid-template-columns: 1fr; }
+  .site-account__grid { grid-template-columns: 1fr; }
 }
 
 /* --- профиль: список обращений клиента --- */
-.site-account__section {
-  margin-top: 16px; padding-top: 12px; text-align: left;
-  border-top: 1px solid var(--line);
+.site-modal--wide { width: min(760px, 100%); }
+.site-account__grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+  margin-top: 16px; text-align: left;
 }
+.site-account__block {
+  border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px; background: var(--bg-alt);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.site-account__block .site-account__threads-title { margin-bottom: 0; }
+.site-account__block .site-account__threads { margin-top: 0; }
+.site-account__block--threads { grid-row: span 1; }
 .site-account__form { display: grid; gap: 8px; }
 .site-account__form label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .site-account__toggle {
