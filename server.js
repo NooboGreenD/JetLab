@@ -8,14 +8,14 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR, loadContentDoc, saveContentDoc, getRole } = require('./db');
+const { ready, db, makePassword, verifyPassword, normalizePhone, audit, STAGES, DATA_DIR, loadContentDoc, saveContentDoc, getRole, getSetting, setSetting } = require('./db');
 const crmRouter = require('./crm-api');
 const financeRouter = require('./finance-api');
 const installRouter = require('./install-api');
 const repairRouter = require('./repair-api');
 const fieldRouter = require('./field-api');
 const chatRouter = require('./chat-api');
-const { requirePerm, parsePerms } = require('./permissions');
+const { requirePerm, parsePerms, can } = require('./permissions');
 const supportRouter = require('./support-api').router;
 const {
   getSmtpPublic, saveSmtpConfig, sendMail,
@@ -366,7 +366,11 @@ const siteRegisterLimit = makeWindowCounter(60 * 60 * 1000, 10);
 function siteTokenNew() { return crypto.randomBytes(32).toString('base64url'); }
 function sha256hex(v) { return crypto.createHash('sha256').update(String(v)).digest('hex'); }
 function siteUserPub(u) {
-  return { id: u.id, email: u.email, name: u.name, phone: u.phone, confirmed: !!u.confirmed_at };
+  return {
+    id: u.id, email: u.email, name: u.name, phone: u.phone,
+    confirmed: !!u.confirmed_at,
+    email_notify: Number(u.email_notify ?? 1) !== 0,
+  };
 }
 function absUrl(req, p) {
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
@@ -513,6 +517,36 @@ app.post('/api/site/logout', ah(siteAuth), ah(async (req, res) => {
 
 app.get('/api/site/me', ah(siteAuth), ah(async (req, res) => {
   res.json(siteUserPub(req.siteUser));
+}));
+
+/** Профиль: правка имени/телефона и переключатель почтовых уведомлений. */
+app.patch('/api/site/me', ah(siteAuth), ah(async (req, res) => {
+  const b = req.body || {};
+  const cur = req.siteUser;
+  const name = b.name !== undefined ? String(b.name).trim().slice(0, 120) : cur.name;
+  const phone = b.phone !== undefined ? String(b.phone).trim().slice(0, 32) : cur.phone;
+  let notify = Number(cur.email_notify ?? 1);
+  if (typeof b.email_notify === 'boolean') notify = b.email_notify ? 1 : 0;
+  await db.prepare('UPDATE site_users SET name = ?, phone = ?, email_notify = ? WHERE id = ?')
+    .run(name, phone, notify, cur.id);
+  const u = await db.prepare('SELECT * FROM site_users WHERE id = ?').get(cur.id);
+  res.json(siteUserPub(u));
+}));
+
+/** Смена пароля профиля: текущий + новый (от 8 символов). */
+app.post('/api/site/password', ah(siteAuth), ah(async (req, res) => {
+  const current = String(req.body?.current || '');
+  const next = String(req.body?.next || '');
+  if (!verifyPassword(current, req.siteUser)) {
+    return res.status(400).json({ error: 'Текущий пароль неверен' });
+  }
+  if (next.length < 8 || next.length > 72) {
+    return res.status(400).json({ error: 'Новый пароль — от 8 до 72 символов' });
+  }
+  const { salt, hash } = makePassword(next);
+  await db.prepare('UPDATE site_users SET password_hash = ?, salt = ? WHERE id = ?')
+    .run(hash, salt, req.siteUser.id);
+  res.json({ ok: true });
 }));
 
 /* ---------- обращения клиента (для профиля на сайте) ---------- */
@@ -687,10 +721,12 @@ app.post('/api/requests', (req, res, next) => {
 /* ---------- заявки в админке ---------- */
 app.get('/api/admin/requests', ah(requireAuth), ah(async (req, res) => {
   const rows = await db.prepare(`
-    SELECT r.*, d.title AS deal_title, d.stage AS deal_stage, c.name AS client_name
+    SELECT r.*, d.title AS deal_title, d.stage AS deal_stage, c.name AS client_name,
+      ro.number AS repair_number
     FROM requests r
     LEFT JOIN deals d ON d.id = r.deal_id
     LEFT JOIN clients c ON c.id = r.client_id
+    LEFT JOIN repair_orders ro ON ro.id = r.repair_order_id
     ORDER BY r.created_at DESC, r.id DESC LIMIT 300`).all();
   res.json(rows);
 }));
@@ -710,6 +746,158 @@ app.delete('/api/admin/requests/:id', ah(requireAuth), requirePerm('requests', '
   await db.prepare('DELETE FROM requests WHERE id = ?').run(row.id);
   await audit(req.user.id, 'request.delete', 'request', row.id, row.name);
   res.json({ ok: true });
+}));
+
+/**
+ * Реклассификация заявки В РЕМОНТ: создаёт сервисный заказ (Ремонт) из данных
+ * заявки, связывает заявку с заказом. Права: заявки + создание ремонтных заказов.
+ */
+app.post('/api/admin/requests/:id/to-repair', ah(requireAuth),
+  requirePerm('requests', 'update'), requirePerm('repair', 'create'),
+  ah(async (req, res) => {
+    const row = await db.prepare('SELECT * FROM requests WHERE id = ?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Заявка не найдена' });
+    if (row.repair_order_id) return res.status(400).json({ error: 'Заявка уже в ремонте' });
+
+    // клиент: привязанный, иначе по телефону/email, иначе создаём (как при заявке с сайта)
+    let clientId = row.client_id || null;
+    if (!clientId && row.phone) {
+      const c = await db.prepare('SELECT id FROM clients WHERE phone = ? ORDER BY id LIMIT 1').get(row.phone);
+      if (c) clientId = c.id;
+    }
+    if (!clientId && row.email) {
+      const c = await db.prepare('SELECT id FROM clients WHERE email = ? ORDER BY id LIMIT 1').get(row.email);
+      if (c) clientId = c.id;
+    }
+    if (!clientId) {
+      const r2 = await db.prepare(`INSERT INTO clients (name, phone, email, source, comment)
+        VALUES (?,?,?,?,?)`).run(
+        row.name || 'Клиент', row.phone || '', row.email || '', 'сайт',
+        row.message ? row.message.slice(0, 500) : '');
+      clientId = r2.lastInsertRowid;
+    }
+    await db.prepare('UPDATE requests SET client_id = ? WHERE id = ? AND client_id IS NULL')
+      .run(clientId, row.id);
+
+    // первый статус — как в POST /api/repair/orders
+    const first = await db.prepare('SELECT code FROM repair_statuses ORDER BY sort_order, id LIMIT 1').get();
+    const statusCode = first ? first.code : 'new';
+    const maxId = (await db.prepare('SELECT COALESCE(MAX(id), 0) m FROM repair_orders').get()).m;
+    const number = `Р-${String(maxId + 1).padStart(4, '0')}`;
+    const now = new Date().toISOString();
+    const ins = await db.prepare(`INSERT INTO repair_orders
+      (number, client_id, complaint, status, price, price_approved, created_at, updated_at)
+      VALUES (?,?,?,?,0,0,?,?)`)
+      .run(number, clientId, String(row.message || '').slice(0, 2000), statusCode, now, now);
+    await db.prepare(`INSERT INTO repair_events (order_id, user_id, kind, text)
+      VALUES (?,?, 'create', ?)`).run(ins.lastInsertRowid, req.user.id, `Создано из заявки №${row.id}`);
+    await db.prepare('UPDATE requests SET repair_order_id = ?, `read` = 1 WHERE id = ?')
+      .run(ins.lastInsertRowid, row.id);
+    await audit(req.user.id, 'request.to_repair', 'request', row.id, `${row.name || '—'} → ${number}`);
+    res.json({ ok: true, order_id: ins.lastInsertRowid, number });
+  }));
+
+/**
+ * Реклассификация ОБРАТНО в заявки: отвязка. Незатронутый заказ (первый статус,
+ * без запчастей и событий) удаляется; с работой — остаётся в Ремонте с пометкой.
+ */
+app.post('/api/admin/requests/:id/from-repair', ah(requireAuth),
+  requirePerm('requests', 'update'), ah(async (req, res) => {
+    const row = await db.prepare('SELECT * FROM requests WHERE id = ?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Заявка не найдена' });
+    if (!row.repair_order_id) return res.status(400).json({ error: 'Заявка не в ремонте' });
+
+    const order = await db.prepare('SELECT * FROM repair_orders WHERE id = ?').get(row.repair_order_id);
+    if (order) {
+      const parts = (await db.prepare('SELECT COUNT(*) c FROM repair_parts WHERE order_id = ?').get(order.id)).c;
+      const events = (await db.prepare(`SELECT COUNT(*) c FROM repair_events
+        WHERE order_id = ? AND kind != 'create'`).get(order.id)).c;
+      const first = await db.prepare('SELECT code FROM repair_statuses ORDER BY sort_order, id LIMIT 1').get();
+      const firstCode = first ? first.code : 'new';
+      const untouched = order.status === firstCode && !parts && !events;
+      if (untouched && await can(req.user, 'repair', 'delete')) {
+        await db.prepare('DELETE FROM repair_orders WHERE id = ?').run(order.id);
+      } else {
+        await db.prepare(`INSERT INTO repair_events (order_id, user_id, kind, text)
+          VALUES (?,?, 'note', ?)`).run(order.id, req.user.id, `Реклассифицирован обратно в заявку №${row.id}`);
+      }
+    }
+    await db.prepare('UPDATE requests SET repair_order_id = NULL WHERE id = ?').run(row.id);
+    await audit(req.user.id, 'request.from_repair', 'request', row.id, row.name || '—');
+    res.json({ ok: true });
+  }));
+
+/* ---------- выгрузки отчётов (Настройки CRM) ---------- */
+const EXPORT_QUERIES = {
+  requests: 'SELECT * FROM requests ORDER BY created_at DESC LIMIT 10000',
+  deals: 'SELECT * FROM deals ORDER BY created_at DESC LIMIT 10000',
+  clients: 'SELECT * FROM clients ORDER BY created_at DESC LIMIT 10000',
+  finance: 'SELECT * FROM finance_transactions ORDER BY created_at DESC LIMIT 10000',
+  repair: `SELECT o.number, o.status, c.name AS client_name, o.unit_type, o.manufacturer,
+      o.model, o.serial, o.complaint, o.diagnosis, u.full_name AS engineer,
+      o.price, o.price_approved, o.due_date, o.created_at, o.closed_at
+    FROM repair_orders o
+    LEFT JOIN clients c ON c.id = o.client_id
+    LEFT JOIN users u ON u.id = o.engineer_id
+    ORDER BY o.created_at DESC LIMIT 10000`,
+};
+
+app.get('/api/admin/export/:entity', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const sql = EXPORT_QUERIES[req.params.entity];
+  if (!sql) return res.status(404).json({ error: 'Неизвестная выгрузка' });
+  const rows = await db.prepare(sql).all();
+  const keys = rows.length ? Object.keys(rows[0]) : [];
+  const esc = (v) => {
+    if (v === null || v === undefined) return '';
+    const s = String(v);
+    return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const csv = '\uFEFF' + (keys.length ? keys.join(';') + '\r\n' : '')
+    + rows.map((r) => keys.map((k) => esc(r[k])).join(';')).join('\r\n');
+  await audit(req.user.id, `export.${req.params.entity}`, 'export', req.params.entity, `${rows.length} строк`);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition',
+    `attachment; filename="${req.params.entity}-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(csv);
+}));
+
+/* ---------- настройки CRM (администратор): интеграции ---------- */
+const CRM_INTEGRATION_KEYS = ['max', 'telegram', 'vk'];
+
+function crmIntegrationsPub(raw) {
+  let saved = {};
+  try { saved = JSON.parse(raw || '{}') || {}; } catch { saved = {}; }
+  const out = {};
+  for (const key of CRM_INTEGRATION_KEYS) {
+    const it = saved[key] || {};
+    out[key] = {
+      enabled: !!it.enabled,
+      token: String(it.token || ''),
+      endpoint: String(it.endpoint || ''),
+    };
+  }
+  return out;
+}
+
+app.get('/api/admin/settings/crm', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  res.json({ integrations: crmIntegrationsPub(await getSetting('crm_integrations')) });
+}));
+
+app.put('/api/admin/settings/crm', ah(requireAuth), requirePerm('staff', 'manage'), ah(async (req, res) => {
+  const src = (req.body || {}).integrations || {};
+  const out = {};
+  for (const key of CRM_INTEGRATION_KEYS) {
+    const it = src[key] || {};
+    out[key] = {
+      enabled: !!it.enabled,
+      token: String(it.token || '').slice(0, 500),
+      endpoint: String(it.endpoint || '').slice(0, 500),
+    };
+  }
+  await setSetting('crm_integrations', JSON.stringify(out));
+  await audit(req.user.id, 'crm_settings.update', 'settings', 'crm',
+    CRM_INTEGRATION_KEYS.map((k) => `${k}=${out[k].enabled ? 'вкл' : 'выкл'}`).join(' '));
+  res.json({ integrations: out });
 }));
 
 /* ---------- CRM ---------- */

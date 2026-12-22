@@ -280,7 +280,8 @@ router.get('/threads', ah(requireAuthPerm('support', 'view')), ah(async (req, re
 
 router.get('/threads/:id', ah(requireAuthPerm('support', 'view')), ah(async (req, res) => {
   const thread = await db.prepare(`
-    SELECT t.*, su.name AS user_name, su.email AS user_email, su.last_seen_at
+    SELECT t.*, su.name AS user_name, su.email AS user_email, su.last_seen_at,
+      su.email_notify
     FROM support_threads t LEFT JOIN site_users su ON su.id = t.site_user_id
     WHERE t.id = ?`).get(req.params.id);
   if (!thread) return res.status(404).json({ error: 'Тема не найдена' });
@@ -305,7 +306,7 @@ router.post('/threads/:id/messages', ah(requireAuthPerm('support', 'reply')), ah
   if (thread.site_user_id) {
     const su = await db.prepare('SELECT * FROM site_users WHERE id = ?').get(thread.site_user_id);
     const online = su && su.last_seen_at && (Date.now() - su.last_seen_at < OFFLINE_MS);
-    if (su && su.email && !online) {
+    if (su && su.email && Number(su.email_notify ?? 1) !== 0 && !online) {
       // клиент зарегистрирован, не «онлайн» → ответ дублируем письмом с support@
       const url = `${req.protocol}://${req.headers.host}/?thread=${thread.id}`;
       const subject = 'Ответ техподдержки JetLab — обращение №' + thread.id;

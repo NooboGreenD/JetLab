@@ -1092,6 +1092,16 @@ ul { list-style: none; }
 }
 
 /* --- профиль: список обращений клиента --- */
+.site-account__section {
+  margin-top: 16px; padding-top: 12px; text-align: left;
+  border-top: 1px solid var(--line);
+}
+.site-account__form { display: grid; gap: 8px; }
+.site-account__form label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.site-account__toggle {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13.5px; cursor: pointer;
+}
 .site-account__threads { margin-top: 18px; text-align: left; }
 .site-account__threads-title { font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
 .site-account__threads-list { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; }

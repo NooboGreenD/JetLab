@@ -1204,6 +1204,24 @@ async function seedSmtpDefaults() {
   console.log('[db] SMTP предзаполнен (no-reply@ijetlab.ru) — смените пароль в настройках после первого входа');
 }
 
+/**
+ * Реклассификация заявок и настройки уведомлений профиля:
+ *  - requests.repair_order_id — заявка «в ремонте» (связь с сервисным заказом);
+ *  - site_users.email_notify  — почтовые уведомления о ответах (по умолчанию вкл).
+ */
+const SQLITE_REQUEST_REPAIR_DDL = `
+ALTER TABLE requests ADD COLUMN repair_order_id INTEGER;
+ALTER TABLE site_users ADD COLUMN email_notify INTEGER NOT NULL DEFAULT 1;
+`;
+const MYSQL_REQUEST_REPAIR_DDL = `
+ALTER TABLE requests ADD COLUMN repair_order_id INT NULL;
+ALTER TABLE site_users ADD COLUMN email_notify INT NOT NULL DEFAULT 1;
+`;
+
+async function migrateRequestRepairProfile() {
+  await backend.exec(driver === 'mysql' ? MYSQL_REQUEST_REPAIR_DDL : SQLITE_REQUEST_REPAIR_DDL);
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
@@ -1211,6 +1229,7 @@ const MIGRATIONS = [
   { v: 4, name: 'field_visits', up: migrateField },
   { v: 5, name: 'profiles_password_resets', up: migrateProfiles },
   { v: 6, name: 'site_support_mail', up: migrateSupportMail },
+  { v: 7, name: 'request_repair_link_profile_notify', up: migrateRequestRepairProfile },
 ];
 
 async function runMigrations() {

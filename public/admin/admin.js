@@ -313,6 +313,8 @@
     { id: 'mail', title: 'Почта', special: 'mail', perm: 'mail.view', subtitle: 'Исходящие письма: support, service, no-reply' },
     { id: 'audit', title: 'Журнал', special: 'audit', adminOnly: true },
     { id: 'access', title: 'Доступ', special: 'access' },
+    { id: 'crmsettings', title: 'Настройки CRM', adminOnly: true, special: 'crmsettings',
+      subtitle: 'Интеграции (MAX, Telegram, ВК) и выгрузки отчётов' },
   ];
 
   /* ---------- отметка изменений контента ---------- */
@@ -1771,6 +1773,41 @@
       });
       tools.appendChild(toggle);
 
+      // реклассификация: заявка ↔ сервисный заказ (Ремонт) — по необходимости
+      if (r.repair_order_id) {
+        const back = document.createElement('button');
+        back.className = 'btn btn--ghost btn--sm';
+        back.textContent = '🔧 ' + (r.repair_number || 'в ремонте');
+        back.title = 'Вернуть заявку из ремонта в заявки';
+        back.addEventListener('click', async () => {
+          if (!confirm('Вернуть заявку из ремонта в заявки?')) return;
+          try {
+            await api('/api/admin/requests/' + r.id + '/from-repair', { method: 'POST' });
+            r.repair_order_id = null;
+            r.repair_number = null;
+            drawRequests(body, rows);
+            toast('Заявка вернулась в раздел «Заявки»');
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        tools.appendChild(back);
+      } else {
+        const toRep = document.createElement('button');
+        toRep.className = 'btn btn--ghost btn--sm';
+        toRep.textContent = '🔧 В ремонт';
+        toRep.title = 'Реклассифицировать заявку в сервисный заказ (раздел «Ремонт»)';
+        toRep.addEventListener('click', async () => {
+          if (!confirm('Отправить заявку в ремонт? Будет создан сервисный заказ.')) return;
+          try {
+            const res = await api('/api/admin/requests/' + r.id + '/to-repair', { method: 'POST' });
+            r.repair_order_id = res.order_id;
+            r.repair_number = res.number;
+            drawRequests(body, rows);
+            toast('Заявка в ремонте: ' + res.number);
+          } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+        });
+        tools.appendChild(toRep);
+      }
+
       if (r.client_id) {
         const open = document.createElement('button');
         open.className = 'btn btn--ghost btn--sm';
@@ -2537,7 +2574,7 @@
       wrap.className = 'table-wrap';
       const tbl = document.createElement('table');
       tbl.className = 'table';
-      tbl.innerHTML = '<thead><tr><th>№</th><th>Клиент</th><th>Оборудование</th><th>Статус</th><th>Инженер</th><th>Стоимость</th><th>Срок</th></tr></thead><tbody></tbody>';
+      tbl.innerHTML = '<thead><tr><th>№</th><th>Клиент</th><th>Оборудование</th><th>Статус</th><th>Инженер</th><th>Стоимость</th><th>Срок</th><th></th></tr></thead><tbody></tbody>';
       const tb = tbl.querySelector('tbody');
       orders.forEach((o) => {
         const tr = document.createElement('tr');
@@ -2548,6 +2585,12 @@
         const numTd = document.createElement('td');
         numTd.className = 'table__mono';
         numTd.textContent = o.number;
+        if (o.source_request_id) {
+          const src = document.createElement('div');
+          src.className = 'table__muted';
+          src.textContent = 'из заявки';
+          numTd.appendChild(src);
+        }
         tr.appendChild(numTd);
 
         const cliTd = document.createElement('td');
@@ -2591,6 +2634,25 @@
         if (!isClosed(o) && o.due_date && o.due_date < today) dueTd.style.color = 'var(--red)';
         tr.appendChild(dueTd);
 
+        const actTd = document.createElement('td');
+        if (o.source_request_id) {
+          const back = document.createElement('button');
+          back.className = 'btn btn--ghost btn--sm';
+          back.textContent = 'В заявки';
+          back.title = 'Реклассифицировать обратно в заявку';
+          back.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!confirm('Вернуть заказ в заявку? Заказ будет отвязан (при отсутствии работ — удалён).')) return;
+            try {
+              await api('/api/admin/requests/' + o.source_request_id + '/from-repair', { method: 'POST' });
+              toast('Возвращено в заявки');
+              draw();
+            } catch (err) { if (err.message !== 'unauthorized') toast(err.message, true); }
+          });
+          actTd.appendChild(back);
+        }
+        tr.appendChild(actTd);
+
         tb.appendChild(tr);
       });
       wrap.appendChild(tbl);
@@ -2598,6 +2660,110 @@
     }
 
     await draw();
+  }
+
+  /* ---------- настройки CRM (администратор): интеграции и выгрузки ---------- */
+  async function renderCrmSettingsTab(body) {
+    body.innerHTML = '';
+
+    const intCard = document.createElement('div');
+    intCard.className = 'card';
+    intCard.innerHTML =
+      '<div class="card__title">Интеграции</div>' +
+      '<p class="empty-note">Блок синхронизации подготовлен: MAX, Telegram и ВКонтакте. ' +
+      'Токены сохраняются в настройках; подключение синхронизации включается после проверки учётных данных.</p>';
+
+    const expCard = document.createElement('div');
+    expCard.className = 'card';
+    expCard.style.marginTop = '14px';
+    expCard.innerHTML = '<div class="card__title">Выгрузки отчётов</div>' +
+      '<p class="empty-note">CSV с разделителем «;» и BOM — открывается в Excel/Таблицах. Доступно администратору.</p>';
+    const expRow = document.createElement('div');
+    expRow.className = 'export-row';
+    expCard.appendChild(expRow);
+
+    body.append(intCard, expCard);
+
+    let data = { integrations: {} };
+    try { data = await api('/api/admin/settings/crm'); }
+    catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+
+    const INTEG = [
+      { key: 'max', name: 'MAX', desc: 'Мессенджер MAX: заявки и уведомления' },
+      { key: 'telegram', name: 'Telegram', desc: 'Telegram: уведомления и бот поддержки' },
+      { key: 'vk', name: 'ВКонтакте', desc: 'VK: сообщества и сообщения' },
+    ];
+
+    INTEG.forEach((it) => {
+      const cfg = (data.integrations || {})[it.key] || {};
+      const row = document.createElement('div');
+      row.className = 'integration';
+      row.innerHTML =
+        '<div class="integration__head"><b>' + esc(it.name) + '</b>' +
+        '<span class="integration__status' + (cfg.enabled ? ' is-on' : '') + '">' +
+        (cfg.enabled ? 'Включено' : 'Заготовка') + '</span></div>' +
+        '<p class="integration__desc">' + esc(it.desc) + ' — синхронизация: подготовлена, подключение позже.</p>' +
+        '<label>Токен<input type="password" data-f="token" value="' + esc(cfg.token || '') +
+        '" placeholder="Токен интеграции" autocomplete="off"></label>' +
+        '<label>Ссылка / ID чата<input type="text" data-f="endpoint" value="' + esc(cfg.endpoint || '') +
+        '" placeholder="https://… или id канала"></label>' +
+        '<label class="integration__on"><input type="checkbox" data-f="enabled"' +
+        (cfg.enabled ? ' checked' : '') + '> Включить интеграцию</label>' +
+        '<div><button type="button" class="btn btn--ghost btn--sm" data-save>Сохранить</button></div>';
+
+      row.querySelector('[data-save]').addEventListener('click', async () => {
+        const payload = { integrations: Object.assign({}, data.integrations || {}) };
+        payload.integrations[it.key] = {
+          enabled: row.querySelector('[data-f="enabled"]').checked,
+          token: row.querySelector('[data-f="token"]').value,
+          endpoint: row.querySelector('[data-f="endpoint"]').value,
+        };
+        try {
+          const res = await api('/api/admin/settings/crm', { method: 'PUT', body: payload });
+          data.integrations = res.integrations;
+          const pill = row.querySelector('.integration__status');
+          pill.textContent = payload.integrations[it.key].enabled ? 'Включено' : 'Заготовка';
+          pill.classList.toggle('is-on', payload.integrations[it.key].enabled);
+          toast('Интеграция «' + it.name + '» сохранена');
+        } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
+      });
+      intCard.appendChild(row);
+    });
+
+    const ENTITIES = [
+      ['requests', 'Заявки'], ['deals', 'Сделки'], ['clients', 'Клиенты'],
+      ['repair', 'Ремонт'], ['finance', 'Финансы'],
+    ];
+    ENTITIES.forEach(([key, title]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn--ghost btn--sm';
+      b.textContent = '⬇ ' + title;
+      b.addEventListener('click', () => exportCsv(key, title));
+      expRow.appendChild(b);
+    });
+  }
+
+  /** Скачивание выгрузки: CSV-файл с авторизацией сессии админки. */
+  async function exportCsv(entity, title) {
+    try {
+      const res = await fetch('/api/admin/export/' + entity, {
+        headers: { Authorization: 'Bearer ' + token },
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Ошибка выгрузки');
+      }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = entity + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('Выгрузка «' + title + '» скачана');
+    } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
   }
 
   /* ---------- карточка заказа на ремонт ---------- */
@@ -3791,6 +3957,7 @@
         case 'users': renderUsersTab(body); break;
         case 'audit': renderAuditTab(body); break;
         case 'access': renderAccessTab(body); break;
+        case 'crmsettings': renderCrmSettingsTab(body); break;
         default: renderContentTab(tab, body);
       }
     } catch (e) {
