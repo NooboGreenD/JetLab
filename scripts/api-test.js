@@ -973,6 +973,105 @@ async function main() {
       r.status === 200 && !(r.data.users || []).some((u) => u.id === unconfU.id),
       JSON.stringify(r.data).slice(0, 200));
 
+    console.log('== Профиль клиента: данные, пароль, уведомления ==');
+    r = await req('POST', '/api/site/login', { body: { email: 'site-client@example.com', password: 'secret123' } });
+    check('вход клиента для профиля', r.status === 200, String(r.status));
+    const PROF_TOK = r.data.token;
+    r = await req('GET', '/api/site/me', { token: PROF_TOK });
+    check('me: уведомления включены по умолчанию', r.status === 200 && r.data.email_notify === true, JSON.stringify(r.data));
+    r = await req('PATCH', '/api/site/me', { token: PROF_TOK, body: { name: 'Новое Имя', phone: '+79990001122' } });
+    check('правка имени и телефона',
+      r.status === 200 && r.data.name === 'Новое Имя' && r.data.phone === '+79990001122', JSON.stringify(r.data));
+    r = await req('PATCH', '/api/site/me', { token: PROF_TOK, body: { email_notify: false } });
+    check('выключение почтовых уведомлений', r.status === 200 && r.data.email_notify === false, String(r.data.email_notify));
+    r = await req('PATCH', '/api/site/me', { token: PROF_TOK, body: { email_notify: true } });
+    check('включение почтовых уведомлений обратно', r.status === 200 && r.data.email_notify === true);
+    r = await req('POST', '/api/site/password', { token: PROF_TOK, body: { current: 'wrong-pass', next: 'newpass123' } });
+    check('неверный текущий пароль → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/site/password', { token: PROF_TOK, body: { current: 'secret123', next: 'short' } });
+    check('короткий новый пароль → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/site/password', { token: PROF_TOK, body: { current: 'secret123', next: 'newpass123' } });
+    check('смена пароля', r.status === 200, String(r.status));
+    r = await req('POST', '/api/site/login', { body: { email: 'site-client@example.com', password: 'secret123' } });
+    check('старый пароль больше не работает → 401', r.status === 401, String(r.status));
+    r = await req('POST', '/api/site/login', { body: { email: 'site-client@example.com', password: 'newpass123' } });
+    check('новый пароль работает', r.status === 200, String(r.status));
+    r = await req('POST', '/api/site/password', { token: PROF_TOK, body: { current: 'newpass123', next: 'secret123' } });
+    check('пароль возвращён для остальных тестов', r.status === 200, String(r.status));
+    r = await req('POST', '/api/site/logout', { token: PROF_TOK });
+    check('выход клиента', r.status === 200, String(r.status));
+
+    console.log('== Реклассификация заявки: ремонт и обратно ==');
+    r = await req('POST', '/api/requests', { body: { name: 'Рекласс Тест', phone: '+79997654321', service: 'Монитор', message: 'Не включается, мигает' } });
+    check('заявка создана', r.status === 200 && r.data.ok === true, JSON.stringify(r.data));
+    r = await req('GET', '/api/admin/requests', { token: AT2 });
+    const rcReq = (r.data || []).find((x) => x.name === 'Рекласс Тест');
+    check('заявка видна в админке', r.status === 200 && !!rcReq, String(r.status));
+    r = await req('POST', '/api/admin/requests/' + rcReq.id + '/to-repair', { token: AT2 });
+    check('в ремонт: сервисный заказ создан', r.status === 200 && r.data.order_id && r.data.number, JSON.stringify(r.data));
+    const rcOrder = r.data;
+    r = await req('GET', '/api/admin/requests', { token: AT2 });
+    let rcRow = (r.data || []).find((x) => x.id === rcReq.id);
+    check('заявка связана с заказом',
+      rcRow && rcRow.repair_order_id === rcOrder.order_id && rcRow.repair_number === rcOrder.number,
+      JSON.stringify(rcRow && { o: rcRow.repair_order_id, n: rcRow.repair_number }));
+    r = await req('GET', '/api/repair/orders', { token: AT2 });
+    const rcList = (r.data.orders || []).find((o) => o.id === rcOrder.order_id);
+    check('заказ в Ремонте с пометкой «из заявки»',
+      !!rcList && rcList.source_request_id === rcReq.id, String(rcList && rcList.source_request_id));
+    r = await req('POST', '/api/admin/requests/' + rcReq.id + '/to-repair', { token: AT2 });
+    check('повторно в ремонт → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/repair/orders/' + rcOrder.order_id + '/events', { token: AT2, body: { kind: 'note', text: 'Диагностика начата' } });
+    check('событие в заказе', r.status === 200, String(r.status));
+    r = await req('POST', '/api/admin/requests/' + rcReq.id + '/from-repair', { token: AT2 });
+    check('обратно в заявки (заказ с работой сохраняется)', r.status === 200, String(r.status));
+    r = await req('GET', '/api/admin/requests', { token: AT2 });
+    rcRow = (r.data || []).find((x) => x.id === rcReq.id);
+    check('связь снята', !!rcRow && !rcRow.repair_order_id, String(rcRow && rcRow.repair_order_id));
+    r = await req('GET', '/api/repair/orders', { token: AT2 });
+    const rcKeep = (r.data.orders || []).find((o) => o.id === rcOrder.order_id);
+    check('заказ с работой остался в Ремонте (без ссылки)', !!rcKeep && !rcKeep.source_request_id, String(!!rcKeep));
+    r = await req('POST', '/api/admin/requests/' + rcReq.id + '/to-repair', { token: AT2 });
+    check('в ремонт второй раз', r.status === 200, String(r.status));
+    const rcOrder2 = r.data;
+    r = await req('POST', '/api/admin/requests/' + rcReq.id + '/from-repair', { token: AT2 });
+    check('обратно: незатронутый заказ удалён', r.status === 200, String(r.status));
+    r = await req('GET', '/api/repair/orders', { token: AT2 });
+    check('удалённого заказа нет в списке', !(r.data.orders || []).some((o) => o.id === rcOrder2.order_id));
+    r = await req('POST', '/api/admin/requests/' + rcReq.id + '/from-repair', { token: AT2 });
+    check('не в ремонте → 400', r.status === 400, String(r.status));
+
+    console.log('== Настройки CRM: интеграции и выгрузки ==');
+    r = await req('GET', '/api/admin/settings/crm', { token: AT2 });
+    check('чтение настроек CRM', r.status === 200 && r.data.integrations && r.data.integrations.telegram !== undefined,
+      JSON.stringify(r.data).slice(0, 200));
+    r = await req('PUT', '/api/admin/settings/crm', { token: AT2, body: { integrations: {
+      max: { enabled: true, token: 'mtest', endpoint: 'https://max.example' },
+      telegram: { enabled: false, token: '', endpoint: '' },
+      vk: { enabled: false, token: '', endpoint: '' },
+    } } });
+    check('сохранение интеграции MAX',
+      r.status === 200 && r.data.integrations.max.enabled === true && r.data.integrations.max.token === 'mtest',
+      JSON.stringify(r.data.integrations && r.data.integrations.max));
+    r = await req('GET', '/api/admin/settings/crm', { token: AT2 });
+    check('настройки пережили перезагрузку',
+      r.status === 200 && r.data.integrations.max.endpoint === 'https://max.example', String(r.status));
+    r = await req('GET', '/api/admin/settings/crm', { token: MT });
+    check('менеджер без staff.manage → 403', r.status === 403, String(r.status));
+    r = await req('GET', '/api/admin/export/requests', { token: AT2 });
+    check('выгрузка заявок: CSV с заголовком',
+      r.status === 200 && typeof r.data === 'string' && r.data.includes('created_at') && r.data.includes('Рекласс Тест'),
+      String(r.status));
+    // BOM реально уходит (сервер), но text() клиента его срезает по спецификации Fetch
+    check('CSV-кодировка: BOM в источнике (открывается в Excel)',
+      require('fs').readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').includes('uFEFF'));
+    r = await req('GET', '/api/admin/export/repair', { token: AT2 });
+    check('выгрузка ремонта: CSV', r.status === 200 && typeof r.data === 'string' && r.data.includes('number'), String(r.status));
+    r = await req('GET', '/api/admin/export/nonsense', { token: AT2 });
+    check('неизвестная выгрузка → 404', r.status === 404, String(r.status));
+    r = await req('GET', '/api/admin/export/requests', { token: MT });
+    check('выгрузка менеджеру → 403', r.status === 403, String(r.status));
+
     console.log('\n== Защита: лимиты и заголовки ==');
     const attempts = [];
     for (let i = 0; i < 11; i++) {

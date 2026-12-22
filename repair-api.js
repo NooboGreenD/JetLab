@@ -82,10 +82,12 @@ router.get('/orders', requirePerm('repair', 'view'), ah(async (req, res) => {
   const engineerId = Number(req.query.engineer_id) || 0;
 
   let sql = `
-    SELECT o.*, c.name AS client_name, u.full_name AS engineer_name
+    SELECT o.*, c.name AS client_name, u.full_name AS engineer_name,
+      rq.id AS source_request_id
     FROM repair_orders o
     JOIN clients c ON c.id = o.client_id
     LEFT JOIN users u ON u.id = o.engineer_id
+    LEFT JOIN requests rq ON rq.repair_order_id = o.id
     WHERE 1=1`;
   const args = [];
   if (status) { sql += ' AND o.status = ?'; args.push(status); }
@@ -239,6 +241,7 @@ router.delete('/orders/:id', requirePerm('repair', 'delete'), ah(async (req, res
   const row = await db.prepare('SELECT * FROM repair_orders WHERE id = ?').get(Number(req.params.id));
   if (!row) return res.status(404).json({ error: 'Заказ не найден' });
   await db.prepare('DELETE FROM repair_orders WHERE id = ?').run(row.id);
+  await db.prepare('UPDATE requests SET repair_order_id = NULL WHERE repair_order_id = ?').run(row.id);
   await audit(req.user.id, 'repair.delete', 'repair_order', row.id, row.number);
   res.json({ ok: true });
 }));

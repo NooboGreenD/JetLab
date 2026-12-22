@@ -172,13 +172,104 @@
       '<div class="site-account__email">' + escapeHtml(user.email || '') + '</div>' +
       (user.confirmed ? '<span class="site-account__badge">Почта подтверждена</span>'
         : '<span class="site-account__badge is-warn">Почта не подтверждена</span>') +
-      '<div class="site-account__actions">' +
-      '<button type="button" class="btn" data-logout>Выйти</button>' +
-      '</div></div>' +
+      '</div>' +
+
+      '<div class="site-account__section">' +
+      '<div class="site-account__threads-title">Мои данные</div>' +
+      '<form class="site-account__form" data-profile>' +
+      '<label>Имя<input name="name" maxlength="120" value="' + escapeHtml(user.name || '') +
+      '" placeholder="Как к вам обращаться"></label>' +
+      '<label>Телефон<input name="phone" maxlength="32" value="' + escapeHtml(user.phone || '') +
+      '" placeholder="+7 (___) ___-__-__" inputmode="tel"></label>' +
+      '<button class="btn btn--primary" type="submit">Сохранить</button>' +
+      '<p class="site-form__msg" data-msg></p>' +
+      '</form>' +
+      '</div>' +
+
+      '<div class="site-account__section">' +
+      '<div class="site-account__threads-title">Уведомления</div>' +
+      '<label class="site-account__toggle">' +
+      '<input type="checkbox" data-notify' + (user.email_notify === false ? '' : ' checked') + '>' +
+      ' Присылать письма на почту о ответах поддержки</label>' +
+      '<p class="site-form__hint">Если вкладка чата закрыта, ответы приходят письмом.</p>' +
+      '</div>' +
+
+      '<div class="site-account__section">' +
+      '<div class="site-account__threads-title">Смена пароля</div>' +
+      '<form class="site-account__form" data-pass>' +
+      '<label>Текущий пароль<input type="password" name="current" autocomplete="current-password" required></label>' +
+      '<label>Новый пароль<input type="password" name="next" autocomplete="new-password" minlength="8" required></label>' +
+      '<button class="btn" type="submit">Сменить пароль</button>' +
+      '<p class="site-form__msg" data-msg></p>' +
+      '</form>' +
+      '</div>' +
+
       '<div class="site-account__threads">' +
       '<div class="site-account__threads-title">Мои обращения</div>' +
       '<div class="site-account__threads-list" data-threads><p class="site-form__hint">Загрузка…</p></div>' +
+      '</div>' +
+
+      '<div class="site-account__actions">' +
+      '<button type="button" class="btn" data-logout>Выйти</button>' +
       '</div>';
+
+    // мои данные: имя и телефон
+    body.querySelector('[data-profile]').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.currentTarget;
+      const msg = f.querySelector('[data-msg]');
+      msg.textContent = '';
+      const fd = new FormData(f);
+      try {
+        const updated = await api('/api/site/me', {
+          method: 'PATCH',
+          body: { name: String(fd.get('name') || ''), phone: String(fd.get('phone') || '') },
+        });
+        saveSession(session.token, updated);
+        renderAccount(body);
+        toast('Данные сохранены');
+      } catch (err) {
+        msg.textContent = err.message || 'Не удалось сохранить';
+      }
+    });
+
+    // почтовые уведомления о ответах поддержки
+    body.querySelector('[data-notify]').addEventListener('change', async (e) => {
+      const on = e.currentTarget.checked;
+      try {
+        const updated = await api('/api/site/me', { method: 'PATCH', body: { email_notify: on } });
+        saveSession(session.token, updated);
+        toast(on ? 'Письма включены' : 'Письма отключены');
+      } catch (err) {
+        e.currentTarget.checked = !on;
+        toast(err.message || 'Не удалось изменить настройку', true);
+      }
+    });
+
+    // смена пароля
+    body.querySelector('[data-pass]').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.currentTarget;
+      const msg = f.querySelector('[data-msg]');
+      msg.textContent = '';
+      const fd = new FormData(f);
+      const next = String(fd.get('next') || '');
+      if (next.length < 8) { msg.textContent = 'Новый пароль — минимум 8 символов'; return; }
+      try {
+        await api('/api/site/password', {
+          method: 'POST',
+          body: { current: String(fd.get('current') || ''), next },
+        });
+        f.reset();
+        msg.classList.add('is-ok');
+        msg.textContent = 'Пароль обновлён';
+        toast('Пароль обновлён');
+      } catch (err) {
+        msg.classList.remove('is-ok');
+        msg.textContent = err.message || 'Не удалось сменить пароль';
+      }
+    });
+
     body.querySelector('[data-logout]').addEventListener('click', async () => {
       try { await api('/api/site/logout', { method: 'POST' }); } catch { /* ignore */ }
       clearSession();
