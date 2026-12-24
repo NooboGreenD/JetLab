@@ -152,14 +152,14 @@
   function renderMap(contacts, settings) {
     const block = $('#mapBlock');
     if (!block) return;
-    // кнопка всегда открывает ТЕКУЩИЙ адрес из настроек (Яндекс.Карты, поиск)
+    // явная ссылка из настроек (карточка организации в Яндекс Картах) важнее
+    // поисковой ссылки по адресу; иначе — поиск по текущему адресу
     const address = ((settings && settings.address) || (contacts && contacts.address) || '').trim();
     const link = $('#mapLink');
     if (link) {
-      const fallback = (contacts && contacts.mapUrl || '').trim();
-      link.href = address
-        ? 'https://yandex.ru/maps/?text=' + encodeURIComponent(address)
-        : (fallback || 'https://yandex.ru/maps/');
+      const explicit = (contacts && contacts.mapUrl || '').trim();
+      link.href = explicit
+        || (address ? 'https://yandex.ru/maps/?text=' + encodeURIComponent(address) : 'https://yandex.ru/maps/');
     }
     if (contacts.mapEmbedUrl) {
       block.innerHTML = `<iframe src="${esc(contacts.mapEmbedUrl)}" loading="lazy" title="Карта" allowfullscreen></iframe>`;

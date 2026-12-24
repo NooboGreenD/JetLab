@@ -1255,6 +1255,50 @@ async function migrateOfferAgreement() {
   if (changed) await saveContentDoc(doc);
 }
 
+/**
+ * Правка контактных данных в контенте (оферта и настройки): старые значения
+ * заменяются на актуальные; настройки трогаем ТОЛЬКО если они всё ещё равны
+ * старым значениям по умолчанию (правки админа не затираются).
+ */
+const CONTACT_FIX = [
+  ['г. Псков, ул. Некрасова, 25, офис 3', 'г. Псков, ул. Народная, 23/17'],
+  ['+7 (8112) 55-45-05', '+7-911-692-50-75'],
+  ['+78112554505', '+79116925075'],
+  ['info@jetlab-pskov.ru', 'jetlabpskov@gmail.com'],
+];
+
+async function migrateOfferContacts() {
+  const doc = await loadContentDoc();
+  if (!doc) return;
+  let changed = false;
+
+  if (doc.offer && typeof doc.offer.text === 'string') {
+    let t = doc.offer.text;
+    for (const [from, to] of CONTACT_FIX) t = t.split(from).join(to);
+    if (!t.includes('yandex.ru/maps/-/CXh3nPzL')) {
+      t = t.replace('\n\nРеквизиты Оператора:',
+        '\n\nКарта организации (Яндекс Карты): https://yandex.ru/maps/-/CXh3nPzL\n\nРеквизиты Оператора:');
+    }
+    if (t !== doc.offer.text) { doc.offer.text = t; changed = true; }
+  }
+
+  const st = doc.settings || {};
+  if (st.phone === '+7 (8112) 55-45-05') { st.phone = '+7-911-692-50-75'; changed = true; }
+  if (st.phoneHref === '+78112554505') { st.phoneHref = '+79116925075'; changed = true; }
+  if (st.email === 'info@jetlab-pskov.ru') { st.email = 'jetlabpskov@gmail.com'; changed = true; }
+  if (st.address === 'г. Псков, ул. Некрасова, 25, офис 3') { st.address = 'г. Псков, ул. Народная, 23/17'; changed = true; }
+  doc.settings = st;
+
+  const ct = doc.contacts || {};
+  if (!String(ct.mapUrl || '').trim()) {
+    ct.mapUrl = 'https://yandex.ru/maps/-/CXh3nPzL';
+    changed = true;
+  }
+  doc.contacts = ct;
+
+  if (changed) await saveContentDoc(doc);
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
@@ -1264,6 +1308,7 @@ const MIGRATIONS = [
   { v: 6, name: 'site_support_mail', up: migrateSupportMail },
   { v: 7, name: 'request_repair_link_profile_notify', up: migrateRequestRepairProfile },
   { v: 8, name: 'offer_footer_agreement', up: migrateOfferAgreement },
+  { v: 9, name: 'offer_contacts_fix', up: migrateOfferContacts },
 ];
 
 async function runMigrations() {

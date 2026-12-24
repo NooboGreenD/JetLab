@@ -349,6 +349,18 @@ async function main() {
       typeof r.data === 'string' && r.data.includes('152-ФЗ') && r.data.includes('персональных данных'));
     check('оферта: пользовательское соглашение и ст. 437 ГК РФ',
       typeof r.data === 'string' && r.data.includes('пользовательское соглашение') && r.data.includes('437'));
+    check('оферта: актуальные контакты (Народная 23/17, +7-911-692-50-75, gmail)',
+      typeof r.data === 'string' && r.data.includes('Народная, 23/17')
+      && r.data.includes('+7-911-692-50-75') && r.data.includes('jetlabpskov@gmail.com')
+      && r.data.includes('yandex.ru/maps/-/CXh3nPzL')
+      && !r.data.includes('Некрасова') && !r.data.includes('info@jetlab-pskov.ru'));
+    r = await req('GET', '/api/content');
+    check('настройки сайта: новые контакты',
+      r.status === 200 && r.data.settings.phone === '+7-911-692-50-75'
+      && r.data.settings.email === 'jetlabpskov@gmail.com'
+      && r.data.settings.address === 'г. Псков, ул. Народная, 23/17'
+      && r.data.settings.phoneHref === '+79116925075',
+      JSON.stringify(r.data.settings).slice(0, 200));
     r = await req('GET', '/api/admin/content', { token: AT2 });
     check('контент для админа', r.status === 200 && r.data.hero);
     r.data.hero.title = 'Тест-заголовок';
