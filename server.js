@@ -410,15 +410,19 @@ app.post('/api/site/register', ah(async (req, res) => {
   const phone = String(b.phone || '').trim().slice(0, 30);
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Укажите корректный email' });
   if (password.length < 6) return res.status(400).json({ error: 'Пароль — минимум 6 символов' });
+  // публичная оферта: согласие обязательно (акцепт по ст. 437 ГК РФ, ст. 9 152-ФЗ)
+  if (b.agreed !== true) {
+    return res.status(400).json({ error: 'Примите публичную оферту и пользовательское соглашение' });
+  }
   if (await db.prepare('SELECT id FROM site_users WHERE email = ?').get(email)) {
     return res.status(400).json({ error: 'Такая почта уже зарегистрирована — войдите' });
   }
   const { salt, hash } = makePassword(password);
   const confirm = siteTokenNew();
   const r = await db.prepare(`
-    INSERT INTO site_users (email, password_hash, salt, name, phone, confirm_hash, confirm_expires)
-    VALUES (?,?,?,?,?,?,?)`)
-    .run(email, hash, salt, name, phone, sha256hex(confirm), Date.now() + 24 * 60 * 60 * 1000);
+    INSERT INTO site_users (email, password_hash, salt, name, phone, confirm_hash, confirm_expires, agreed_at)
+    VALUES (?,?,?,?,?,?,?,?)`)
+    .run(email, hash, salt, name, phone, sha256hex(confirm), Date.now() + 24 * 60 * 60 * 1000, Date.now());
   await audit(null, 'site.register', 'site_user', r.lastInsertRowid, email);
   const url = absUrl(req, '/?confirm=' + encodeURIComponent(confirm));
   const smtp = await getSmtpPublic();
@@ -914,6 +918,82 @@ app.use('/api/chat', ah(requireAuth), chatRouter);
 app.use('/api/support', supportRouter);
 
 /* ---------- статика ---------- */
+/* ---------- страница публичной оферты (/offer) ---------- */
+app.get('/offer', ah(async (req, res) => {
+  const content = await loadContent();
+  const settings = content.settings || {};
+  const siteName = escHtml(settings.siteName || 'JetLab');
+  const raw = String((content.offer && content.offer.text) || '').trim();
+  const bodyHtml = raw
+    ? raw.split(/\n{2,}/).map((p) => {
+        const t = escHtml(p.trim());
+        // заголовки разделов — короткие строки без точки в конце («1. ОБЩИЕ ПОЛОЖЕНИЯ»)
+        if (p.trim().length < 90 && p.trim() === p.trim().toUpperCase()) return '<h2>' + t + '</h2>';
+        return '<p>' + t.replace(/\n/g, '<br>') + '</p>';
+      }).join('')
+    : '<p>Текст оферты пока не заполнен.</p>';
+  const copyright = escHtml(String((content.footer && content.footer.text) || ''));
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Публичная оферта — ${siteName}</title>
+  <meta name="description" content="Публичная оферта и пользовательское соглашение ${siteName}: порядок заявок, обработка персональных данных (152-ФЗ).">
+  <meta name="robots" content="index, follow">
+  <link rel="icon" type="image/svg+xml" href="/img/favicon.svg">
+  <link rel="stylesheet" href="/fontsource/400.css">
+  <link rel="stylesheet" href="/fontsource/600.css">
+  <link rel="stylesheet" href="/fontsource/700.css">
+  <link rel="stylesheet" href="/fontsource/800.css">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="header">
+    <div class="container header__inner">
+      <a href="/" class="logo logo--sm" aria-label="${siteName}">
+        <span class="logo__bars" aria-hidden="true"><i class="bar-red"></i><i class="bar-yellow"></i><i class="bar-gray"></i><i class="bar-blue"></i></span>
+        <span class="logo__text">${siteName}</span>
+      </a>
+      <nav class="nav">
+        <a href="/#services" class="nav__link">Услуги</a>
+        <a href="/#prices" class="nav__link">Цены</a>
+        <a href="/about.html" class="nav__link">О нас</a>
+        <a href="/#contacts" class="nav__link">Контакты</a>
+      </nav>
+      <div class="header__actions">
+        <a href="/#contacts" class="btn btn--sm btn--primary">Оставить заявку</a>
+      </div>
+    </div>
+  </header>
+  <main id="top">
+    <section class="hero hero--page">
+      <div class="hero__streaks" aria-hidden="true"></div>
+      <div class="hero__scrim" aria-hidden="true"></div>
+      <div class="container hero__inner">
+        <div class="hero__content">
+          <h1>Публичная оферта</h1>
+          <p class="hero__subtitle">Условия использования сайта и согласие на обработку персональных данных</p>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container legal">
+        ${bodyHtml}
+        <p class="legal__back"><a href="/">← На главную</a></p>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="container footer__bottom">
+      <p>${copyright}</p>
+      <p class="footer__note"><a href="/offer">Публичная оферта</a> · <a href="/about.html">О нас</a></p>
+    </div>
+  </footer>
+</body>
+</html>`);
+}));
+
 app.use('/fontsource', express.static(path.join(__dirname, 'node_modules', '@fontsource', 'montserrat')));
 app.use(express.static(PUBLIC_DIR));
 

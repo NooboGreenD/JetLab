@@ -1222,6 +1222,39 @@ async function migrateRequestRepairProfile() {
   await backend.exec(driver === 'mysql' ? MYSQL_REQUEST_REPAIR_DDL : SQLITE_REQUEST_REPAIR_DDL);
 }
 
+/**
+ * Оферта и согласие при регистрации:
+ *  - site_users.agreed_at — момент принятия публичной оферты (152-ФЗ);
+ *  - content.offer.text   — текст оферты для страницы /offer (эталон, только если пусто);
+ *  - content.footer.text  — копирайт в подвале (только если пусто).
+ */
+const SQLITE_OFFER_DDL = `
+ALTER TABLE site_users ADD COLUMN agreed_at INTEGER;
+`;
+const MYSQL_OFFER_DDL = `
+ALTER TABLE site_users ADD COLUMN agreed_at BIGINT NULL;
+`;
+
+async function migrateOfferAgreement() {
+  await backend.exec(driver === 'mysql' ? MYSQL_OFFER_DDL : SQLITE_OFFER_DDL);
+  const doc = await loadContentDoc();
+  if (!doc) return; // контент подсадит seedContent из эталона
+  let changed = false;
+  if (!doc.offer || !String(doc.offer.text || '').trim()) {
+    try {
+      doc.offer = { text: fs.readFileSync(path.join(__dirname, 'data', 'offer.default.txt'), 'utf8').trim() };
+      changed = true;
+    } catch (e) { console.warn('[db] эталон оферты не прочитан:', e.message); }
+  }
+  if (!doc.footer || !String(doc.footer.text || '').trim()) {
+    doc.footer = Object.assign({}, doc.footer, {
+      text: `© ${new Date().getFullYear()} JetLab — сервисный центр оргтехники и компьютерной техники, Псков`,
+    });
+    changed = true;
+  }
+  if (changed) await saveContentDoc(doc);
+}
+
 const MIGRATIONS = [
   { v: 1, name: 'baseline', up: async () => { /* базовый DDL уже выполнен в init() */ } },
   { v: 2, name: 'roles_and_permissions', up: migrateRoles },
@@ -1230,6 +1263,7 @@ const MIGRATIONS = [
   { v: 5, name: 'profiles_password_resets', up: migrateProfiles },
   { v: 6, name: 'site_support_mail', up: migrateSupportMail },
   { v: 7, name: 'request_repair_link_profile_notify', up: migrateRequestRepairProfile },
+  { v: 8, name: 'offer_footer_agreement', up: migrateOfferAgreement },
 ];
 
 async function runMigrations() {
