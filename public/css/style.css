@@ -1129,3 +1129,19 @@ ul { list-style: none; }
 }
 .site-thread-row__status.is-closed { background: #ececf1; color: var(--muted); }
 .site-thread-row__last { display: block; color: var(--muted); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* --- страница оферты и согласие при регистрации --- */
+.legal { max-width: 860px; }
+.legal h2 {
+  font-size: 17px; font-weight: 800; margin: 26px 0 10px;
+  text-transform: none; letter-spacing: .01em;
+}
+.legal p { font-size: 14.5px; line-height: 1.65; color: var(--text); margin: 0 0 12px; }
+.legal__back { margin-top: 28px; }
+.legal__back a { color: var(--blue-ink); font-weight: 600; }
+.site-agree {
+  display: flex; gap: 8px; align-items: flex-start;
+  font-size: 12.5px; line-height: 1.45; color: var(--muted); cursor: pointer;
+}
+.site-agree input { margin-top: 2px; flex: 0 0 auto; }
+.site-agree a { color: var(--blue-ink); text-decoration: underline; }

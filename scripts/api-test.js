@@ -337,6 +337,18 @@ async function main() {
     console.log('\n== Контент, экспорт, аудит ==');
     r = await req('GET', '/api/content');
     check('публичный контент', r.status === 200 && r.data.settings.siteName === 'JetLab');
+    check('оферта в контенте (страница /offer, правится в админке)',
+      r.status === 200 && r.data.offer && typeof r.data.offer.text === 'string'
+      && r.data.offer.text.includes('ПУБЛИЧНАЯ ОФЕРТА'),
+      JSON.stringify(Object.keys(r.data)).slice(0, 200));
+    check('копирайт в подвале контента', !!(r.data.footer && r.data.footer.text && r.data.footer.text.includes('©')));
+    r = await req('GET', '/offer');
+    check('страница /offer открывается',
+      r.status === 200 && typeof r.data === 'string' && r.data.includes('Публичная оферта'), String(r.status));
+    check('оферта: 152-ФЗ и персональные данные',
+      typeof r.data === 'string' && r.data.includes('152-ФЗ') && r.data.includes('персональных данных'));
+    check('оферта: пользовательское соглашение и ст. 437 ГК РФ',
+      typeof r.data === 'string' && r.data.includes('пользовательское соглашение') && r.data.includes('437'));
     r = await req('GET', '/api/admin/content', { token: AT2 });
     check('контент для админа', r.status === 200 && r.data.hero);
     r.data.hero.title = 'Тест-заголовок';
@@ -760,7 +772,9 @@ async function main() {
       && acts.includes('password.reset_self'), acts.slice(0, 12).join(','));
 
     console.log('\n== Публичные аккаунты клиентов ==');
-    r = await req('POST', '/api/site/register', { body: { name: 'Пётр Сайтовый', email: 'site-client@example.com', password: 'secret123' } });
+    r = await req('POST', '/api/site/register', { body: { name: 'Без Согласия', email: 'no-agree@example.com', password: 'secret123' } });
+    check('регистрация без согласия с офертой → 400', r.status === 400, String(r.status));
+    r = await req('POST', '/api/site/register', { body: { name: 'Пётр Сайтовый', email: 'site-client@example.com', password: 'secret123', agreed: true } });
     check('регистрация клиента (confirm_url в ответе)',
       r.status === 200 && r.data.ok === true && !!r.data.confirm_url,
       JSON.stringify(r.data).slice(0, 160));
@@ -780,9 +794,9 @@ async function main() {
     r = await req('GET', '/api/site/me', { token: SITE_TOK });
     check('профиль клиента (подтверждён)', r.status === 200 && r.data.name === 'Пётр Сайтовый' && r.data.confirmed === true,
       JSON.stringify(r.data));
-    r = await req('POST', '/api/site/register', { body: { email: 'site-client@example.com', password: 'another1' } });
+    r = await req('POST', '/api/site/register', { body: { email: 'site-client@example.com', password: 'another1', agreed: true } });
     check('дубль регистрации → 400', r.status === 400, String(r.status));
-    r = await req('POST', '/api/site/register', { body: { email: 'unconf@example.com', password: 'secret123' } });
+    r = await req('POST', '/api/site/register', { body: { email: 'unconf@example.com', password: 'secret123', agreed: true } });
     check('вторая регистрация для входа без подтверждения', r.status === 200 && !!r.data.confirm_url, String(r.status));
     r = await req('POST', '/api/site/login', { body: { email: 'unconf@example.com', password: 'secret123' } });
     check('вход без подтверждения → 403', r.status === 403, String(r.status));

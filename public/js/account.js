@@ -136,6 +136,9 @@
         '<label>Телефон<input name="phone" type="tel" maxlength="30" placeholder="+7 …"></label>' +
         '</div>' +
         '<label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="6" required></label>' +
+        '<label class="site-agree"><input type="checkbox" name="agreed" required>' +
+        '<span>Я принимаю <a href="/offer" target="_blank" rel="noopener">публичную оферту и пользовательское соглашение</a>, ' +
+        'согласен на обработку персональных данных</span></label>' +
         '<p class="site-form__hint">Подтверждение аккаунта придёт письмом с no-reply@ — после него откроются уведомления чата на почту.</p>' +
         '<p class="site-form__msg" data-msg></p>' +
         '<button class="btn btn--primary" type="submit">Зарегистрироваться</button>';
@@ -147,7 +150,10 @@
         try {
           const res = await api('/api/site/register', {
             method: 'POST',
-            body: { name: fd.get('name'), email: fd.get('email'), phone: fd.get('phone'), password: fd.get('password') },
+            body: {
+              name: fd.get('name'), email: fd.get('email'), phone: fd.get('phone'),
+              password: fd.get('password'), agreed: fd.get('agreed') === 'on',
+            },
           });
           if (res.confirm_url) {
             msg.classList.add('is-ok');

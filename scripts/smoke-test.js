@@ -75,6 +75,8 @@ async function testMainPage() {
   window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   await wait(120);
   const d = window.document;
+  check('DOM: ссылка «Оферта» есть в футере главной',
+    !!d.querySelector('.footer__nav a[href="/offer"]'));
 
   // вход/регистрация и чат поддержки (задача 5)
   check('шапка: кнопка «Вход»', (d.querySelector('#accountBtn') || {}).textContent === 'Вход');
@@ -143,6 +145,13 @@ async function testMainPage() {
     adminSrc2.includes("id: 'work', title: 'Сделки и заявки'")
     && adminSrc2.includes('renderWorkTab')
     && adminSrc2.includes('work-tabs'));
+  const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  check('футер: ссылка «Оферта» на страницу /offer', idxSrc.includes('href="/offer"'));
+  check('регистрация: чекбокс согласия с офертой (обязательный)',
+    accountSrc2.includes('site-agree') && accountSrc2.includes('agreed') && accountSrc2.includes('/offer'));
+  check('админ: вкладка «Оферта» — текст и копирайт подвала',
+    adminSrc2.includes("title: 'Оферта'") && adminSrc2.includes("key: 'offer'")
+    && adminSrc2.includes('Строка копирайта'));
 
   check('заголовок H1 из контента', d.querySelector('.hero__title').textContent === content.hero.title);
   check('логотип в герое', d.querySelector('.hero__logo-text').textContent === 'JetLab');
@@ -469,7 +478,7 @@ async function testAdmin() {
 
   check('панель открыта после входа', !d.querySelector('#app').hidden);
   const navCount = d.querySelectorAll('.nav-item').length;
-  check('боковое меню: ' + navCount + ' пунктов (23)', navCount === 23);
+  check('боковое меню: ' + navCount + ' пунктов (24)', navCount === 24);
   await wait(150); // первый опрос бейджа поддержки (showApp → pollSupportUnread)
   const supBadge = d.querySelector('#badgeSupport');
   check('уведомление в CRM: бейдж «Поддержка» = 2 (mock visitor_unread)',
@@ -560,14 +569,14 @@ async function testAdmin() {
     await wait(30);
   };
   await clickGroup('CRM');
-  check('группа CRM свёрнута: 16 пунктов (7 скрыто)', d.querySelectorAll('.nav-item').length === 16,
+  check('группа CRM свёрнута: 17 пунктов (7 скрыто)', d.querySelectorAll('.nav-item').length === 17,
     `got ${d.querySelectorAll('.nav-item').length}`);
   check('состояние группы в localStorage',
     (JSON.parse(window.localStorage.getItem('jetlab_menuGroups') || '{}').CRM) === 1);
   check('свёрнутая группа помечена is-collapsed',
     [...d.querySelectorAll('.sidebar__group')].find((x) => x.textContent === 'CRM').classList.contains('is-collapsed'));
   await clickGroup('CRM');
-  check('группа CRM раскрыта: 23 пункта', d.querySelectorAll('.nav-item').length === 23,
+  check('группа CRM раскрыта: 24 пункта', d.querySelectorAll('.nav-item').length === 24,
     `got ${d.querySelectorAll('.nav-item').length}`);
 
   // дашборд

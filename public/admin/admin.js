@@ -200,6 +200,15 @@
         { k: 'note', l: 'Сноска', t: 'textarea' },
       ]},
     ]},
+    { id: 'offer', title: 'Оферта', subtitle: 'Публичная оферта и соглашение — страница /offer и ссылка в подвале', sections: [
+      { type: 'object', key: 'offer', title: 'Текст оферты (страница /offer)', fields: [
+        { k: 'text', l: 'Текст оферты — разделы разделяйте пустой строкой, ЗАГОЛОВКИ РАЗДЕЛОВ ПИШИТЕ ЗАГЛАВНЫМИ', t: 'textarea' },
+      ]},
+      { type: 'object', key: 'footer', title: 'Подвал: копирайт и сноска', fields: [
+        { k: 'text', l: 'Строка копирайта (© …)', t: 'text' },
+        { k: 'note', l: 'Сноска под копирайтом', t: 'textarea' },
+      ]},
+    ]},
     { id: 'home', title: 'Главная', subtitle: 'Первый экран в стиле постера и бегущая строка', sections: [
       { type: 'object', key: 'hero', title: 'Первый экран (герой)', fields: [
         { k: 'badge', l: 'Бейдж сверху', t: 'text' },
