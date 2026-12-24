@@ -342,6 +342,12 @@ async function main() {
       && r.data.offer.text.includes('ПУБЛИЧНАЯ ОФЕРТА'),
       JSON.stringify(Object.keys(r.data)).slice(0, 200));
     check('копирайт в подвале контента', !!(r.data.footer && r.data.footer.text && r.data.footer.text.includes('©')));
+    r = await req('GET', '/robots.txt');
+    check('robots.txt отдаётся в корне сайта',
+      r.status === 200 && typeof r.data === 'string'
+      && r.data.includes('User-agent: Yandex') && r.data.includes('User-agent: *')
+      && r.data.includes('Disallow: /admin') && r.data.includes('Disallow: /api/'),
+      String(r.status));
     r = await req('GET', '/offer');
     check('страница /offer открывается',
       r.status === 200 && typeof r.data === 'string' && r.data.includes('Публичная оферта'), String(r.status));

@@ -147,6 +147,11 @@ async function testMainPage() {
     && adminSrc2.includes('work-tabs'));
   const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   check('футер: ссылка «Оферта» на страницу /offer', idxSrc.includes('href="/offer"'));
+  const robotsSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'robots.txt'), 'utf8');
+  check('robots.txt: правила для Яндекса и запрет админки/ API',
+    robotsSrc.includes('User-agent: Yandex') && robotsSrc.includes('Allow: /')
+    && robotsSrc.includes('Disallow: /admin') && robotsSrc.includes('Disallow: /api/')
+    && robotsSrc.includes('Disallow: /field.html'));
   const offerSrc = fs.readFileSync(path.join(__dirname, '..', 'data', 'offer.default.txt'), 'utf8');
   check('оферта: актуальные контакты (Народная, телефон, gmail, карта)',
     offerSrc.includes('Народная, 23/17') && offerSrc.includes('+7-911-692-50-75')
