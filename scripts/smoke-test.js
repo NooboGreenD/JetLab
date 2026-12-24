@@ -147,6 +147,13 @@ async function testMainPage() {
     && adminSrc2.includes('work-tabs'));
   const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   check('футер: ссылка «Оферта» на страницу /offer', idxSrc.includes('href="/offer"'));
+  const offerSrc = fs.readFileSync(path.join(__dirname, '..', 'data', 'offer.default.txt'), 'utf8');
+  check('оферта: актуальные контакты (Народная, телефон, gmail, карта)',
+    offerSrc.includes('Народная, 23/17') && offerSrc.includes('+7-911-692-50-75')
+    && offerSrc.includes('jetlabpskov@gmail.com') && offerSrc.includes('CXh3nPzL')
+    && !offerSrc.includes('Некрасова') && !offerSrc.includes('info@jetlab-pskov.ru'));
+  check('шапка: статический фолбэк телефона обновлён',
+    idxSrc.includes('+7-911-692-50-75') && !idxSrc.includes('55-45-05'));
   check('регистрация: чекбокс согласия с офертой (обязательный)',
     accountSrc2.includes('site-agree') && accountSrc2.includes('agreed') && accountSrc2.includes('/offer'));
   check('админ: вкладка «Оферта» — текст и копирайт подвала',
@@ -217,9 +224,11 @@ async function testMainPage() {
   check('SEO title подставлен', d.title === content.seo.title);
 
   const mapLink = d.querySelector('#mapLink');
-  check('карта: ссылка строится из текущего адреса',
-    !!mapLink && mapLink.getAttribute('href').startsWith('https://yandex.ru/maps/?text=')
-    && mapLink.getAttribute('href').includes(encodeURIComponent(content.settings.address)));
+  check('карта: явная ссылка из настроек (карточка Яндекс) важнее поиска по адресу',
+    !!mapLink && mapLink.getAttribute('href') === 'https://yandex.ru/maps/-/CXh3nPzL',
+    mapLink ? mapLink.getAttribute('href') : 'нет #mapLink');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'main.js'), 'utf8');
+  check('карта: фолбэк поиска по адресу сохранён', mainSrc.includes('yandex.ru/maps/?text='));
 
   const form = d.querySelector('#requestForm');
   form.elements.name.value = 'Иван';
