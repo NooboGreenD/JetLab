@@ -1,0 +1,16 @@
+# JetLab — сервисный центр: ремонт принтеров, МФУ, ПК и ноутбуков (Псков)
+# Файл отдаётся в корне сайта: https://домен/robots.txt
+# Для Яндекс.Вебмастера: добавить сайт и проверить права на обход.
+
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /field.html
+
+# Яндекс
+User-agent: Yandex
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /field.html

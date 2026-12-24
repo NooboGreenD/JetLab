@@ -342,6 +342,16 @@ async function main() {
       && r.data.offer.text.includes('ПУБЛИЧНАЯ ОФЕРТА'),
       JSON.stringify(Object.keys(r.data)).slice(0, 200));
     check('копирайт в подвале контента', !!(r.data.footer && r.data.footer.text && r.data.footer.text.includes('©')));
+    r = await req('GET', '/');
+    check('главная отдаётся со счётчиком Яндекс.Метрики',
+      r.status === 200 && typeof r.data === 'string' && r.data.includes('mc.yandex.ru/metrika/tag.js?id=115547344'),
+      String(r.status));
+    r = await req('GET', '/robots.txt');
+    check('robots.txt отдаётся в корне сайта',
+      r.status === 200 && typeof r.data === 'string'
+      && r.data.includes('User-agent: Yandex') && r.data.includes('User-agent: *')
+      && r.data.includes('Disallow: /admin') && r.data.includes('Disallow: /api/'),
+      String(r.status));
     r = await req('GET', '/offer');
     check('страница /offer открывается',
       r.status === 200 && typeof r.data === 'string' && r.data.includes('Публичная оферта'), String(r.status));
@@ -349,6 +359,8 @@ async function main() {
       typeof r.data === 'string' && r.data.includes('152-ФЗ') && r.data.includes('персональных данных'));
     check('оферта: пользовательское соглашение и ст. 437 ГК РФ',
       typeof r.data === 'string' && r.data.includes('пользовательское соглашение') && r.data.includes('437'));
+    check('страница /offer: счётчик Яндекс.Метрики',
+      typeof r.data === 'string' && r.data.includes('mc.yandex.ru/metrika/tag.js?id=115547344'));
     check('оферта: актуальные контакты (Народная 23/17, +7-911-692-50-75, gmail)',
       typeof r.data === 'string' && r.data.includes('Народная, 23/17')
       && r.data.includes('+7-911-692-50-75') && r.data.includes('jetlabpskov@gmail.com')

@@ -147,6 +147,26 @@ async function testMainPage() {
     && adminSrc2.includes('work-tabs'));
   const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   check('футер: ссылка «Оферта» на страницу /offer', idxSrc.includes('href="/offer"'));
+  const METRIKA = 'mc.yandex.ru/metrika/tag.js?id=115547344';
+  const pages = ['index.html', 'about.html', 'field.html'].map((f) =>
+    [f, fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8')]);
+  const serverSrcMet = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  pages.push(['server.js (/offer)', serverSrcMet]);
+  pages.forEach(([name, src]) => {
+    const at = src.indexOf(METRIKA);
+    const headEnd = src.indexOf('</head>') >= 0 ? src.indexOf('</head>') : src.length;
+    check('Метрика 115547344: ' + name + ' — в <head>, выше </head>',
+      at > 0 && at < headEnd && src.indexOf('ym(115547344') > 0
+      && src.includes('mc.yandex.ru/watch/115547344'));
+    if (name.endsWith('.html')) {
+      check('Метрика рано: ' + name + ' — до <title>', at < src.indexOf('<title>'));
+    }
+  });
+  const robotsSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'robots.txt'), 'utf8');
+  check('robots.txt: правила для Яндекса и запрет админки/ API',
+    robotsSrc.includes('User-agent: Yandex') && robotsSrc.includes('Allow: /')
+    && robotsSrc.includes('Disallow: /admin') && robotsSrc.includes('Disallow: /api/')
+    && robotsSrc.includes('Disallow: /field.html'));
   const offerSrc = fs.readFileSync(path.join(__dirname, '..', 'data', 'offer.default.txt'), 'utf8');
   check('оферта: актуальные контакты (Народная, телефон, gmail, карта)',
     offerSrc.includes('Народная, 23/17') && offerSrc.includes('+7-911-692-50-75')
